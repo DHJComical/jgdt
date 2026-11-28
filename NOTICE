@@ -1,0 +1,16 @@
+Java Graphics Debugging Toolkit (jgdt)
+Copyright 2026 morphismx / jgdt contributors
+
+This product includes software licensed under the Apache License, Version 2.0.
+
+Upstream third-party headers and components:
+- RenderDoc In-Application API header (modules/renderdoc/native/include/renderdoc_app.h)
+  Copyright (c) 2015-2026 Baldur Karlsson — MIT License
+- NVIDIA NVTX3 headers (modules/nvtx/native/include/nvtx3/, v3.7.0, commit aeda87dd3a913acce29407b6555ddebff98a9e53)
+  Copyright (c) NVIDIA Corporation — Apache License 2.0
+- Tracy Profiler client sources (modules/tracy/native/third_party/tracy/, v0.15.0, commit f2a4f2529e7e71844c9e434b877770a21ecf7587)
+  Copyright (c) 2017-2026 Bartosz Taudul — BSD-3-Clause License
+- Intel ITTAPI (modules/itt/native/third_party/ittapi/, v3.28.4, commit bd72cfb15e34a5fc4c0a8d10f5bb5305d60e1eec)
+  Copyright (c) Intel Corporation — BSD-3-Clause License
+- Microsoft WinPixEventRuntime header reference (modules/pix/native/include/PIXEventsCommon.h, NuGet 1.0.240308001)
+  Copyright (c) Microsoft Corporation — MIT License

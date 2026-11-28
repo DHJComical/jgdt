@@ -1,0 +1,272 @@
+package @PACKAGE@;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Package-private native library loader generated at compile time per jgdt module.
+ * Zero external dependencies, Java 8 compatible, safe against multi-process file locking.
+ */
+final class NativeLoader {
+
+    private static final String JNI_PATH_PROPERTY = "jgdt.jni.path";
+
+    /**
+     * {@code -Djgdt.jni.path.<libBaseName>} takes precedence over the global
+     * {@code -Djgdt.jni.path} override for this specific library.
+     */
+    private static final Map<String, Boolean> LOAD_STATUS = new HashMap<String, Boolean>();
+    private static final Map<String, Throwable> LOAD_ERRORS = new HashMap<String, Throwable>();
+    private static final Map<String, Path> LOADED_PATHS = new HashMap<String, Path>();
+
+    private NativeLoader() {
+    }
+
+    static synchronized boolean load(String libBaseName) {
+        Boolean cached = LOAD_STATUS.get(libBaseName);
+        if (cached != null) {
+            return cached.booleanValue();
+        }
+        try {
+            Path path = resolveLibraryPathOrThrow(libBaseName);
+            System.load(path.toString());
+            LOADED_PATHS.put(libBaseName, path);
+            LOAD_STATUS.put(libBaseName, Boolean.TRUE);
+            return true;
+        } catch (Throwable t) {
+            LOAD_ERRORS.put(libBaseName, t);
+            LOAD_STATUS.put(libBaseName, Boolean.FALSE);
+            return false;
+        }
+    }
+
+    /**
+     * Resolves the native library file on disk without calling {@code System.load}.
+     * Used by the Java 22+ Panama FFM variant which loads the library through
+     * {@code SymbolLookup.libraryLookup} instead of the JNI mechanism.
+     */
+    static synchronized Path resolveLibraryPath(String libBaseName) {
+        try {
+            return resolveLibraryPathOrThrow(libBaseName);
+        } catch (Throwable t) {
+            LOAD_ERRORS.put(libBaseName, t);
+            return null;
+        }
+    }
+
+    private static Path resolveLibraryPathOrThrow(String libBaseName) throws IOException {
+        String overridePath = System.getProperty(JNI_PATH_PROPERTY + "." + libBaseName);
+        if (overridePath == null) {
+            overridePath = System.getProperty(JNI_PATH_PROPERTY);
+        }
+        if (overridePath != null && !overridePath.trim().isEmpty()) {
+            Path path = Paths.get(overridePath.trim()).toAbsolutePath();
+            if (Files.isDirectory(path)) {
+                path = path.resolve(mapLibraryFileName(libBaseName, detectOs()));
+            }
+            if (!Files.isRegularFile(path)) {
+                throw new UnsatisfiedLinkError("Native library override not found: " + path);
+            }
+            return path;
+        }
+
+        String os = detectOs();
+        String arch = detectArch();
+        if (os == null || arch == null) {
+            throw new UnsatisfiedLinkError(
+                "Unsupported platform: os.name=" + System.getProperty("os.name")
+                    + ", os.arch=" + System.getProperty("os.arch")
+            );
+        }
+
+        String fileName = mapLibraryFileName(libBaseName, os);
+        String resPath = resourcePath(os, arch, fileName);
+        InputStream stream = NativeLoader.class.getResourceAsStream(resPath);
+        if (stream == null) {
+            throw new UnsatisfiedLinkError("Bundled native library not found in JAR: " + resPath);
+        }
+
+        Path cacheRoot = Paths.get(System.getProperty("java.io.tmpdir"), "jgdt");
+        try {
+            return extractToCache(stream, libBaseName, fileName, cacheRoot).toAbsolutePath();
+        } finally {
+            try {
+                stream.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    static synchronized Path getLoadedPath(String libBaseName) {
+        return LOADED_PATHS.get(libBaseName);
+    }
+
+    static synchronized Throwable getLoadError(String libBaseName) {
+        return LOAD_ERRORS.get(libBaseName);
+    }
+
+    static synchronized void resetForTest(String libBaseName) {
+        LOAD_STATUS.remove(libBaseName);
+        LOAD_ERRORS.remove(libBaseName);
+        LOADED_PATHS.remove(libBaseName);
+    }
+
+    static String detectOs() {
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (osName.contains("win")) {
+            return "windows";
+        }
+        if (osName.contains("mac") || osName.contains("darwin")) {
+            return "macos";
+        }
+        if (osName.contains("nux") || osName.contains("nix") || osName.contains("aix")) {
+            return "linux";
+        }
+        return null;
+    }
+
+    static String detectArch() {
+        String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+        if ("amd64".equals(arch) || "x86_64".equals(arch) || "x64".equals(arch)) {
+            return "x86_64";
+        }
+        if ("aarch64".equals(arch) || "arm64".equals(arch)) {
+            return "aarch64";
+        }
+        return null;
+    }
+
+    static String mapLibraryFileName(String libBaseName, String os) {
+        if ("windows".equals(os)) {
+            return libBaseName + ".dll";
+        }
+        if ("macos".equals(os)) {
+            return "lib" + libBaseName + ".dylib";
+        }
+        return "lib" + libBaseName + ".so";
+    }
+
+    static String resourcePath(String os, String arch, String fileName) {
+        return "/META-INF/natives/" + os + "-" + arch + "/" + fileName;
+    }
+
+    static Path extractToCache(InputStream input, String libBaseName, String fileName, Path cacheRoot)
+            throws IOException {
+        byte[] bytes = readAllBytes(input);
+        byte[] digest = sha256(bytes);
+        String shortHash = toHex(digest).substring(0, 16);
+
+        Path targetDir = cacheRoot.resolve(libBaseName + "-" + shortHash);
+        Path targetFile = targetDir.resolve(fileName);
+
+        if (isMatchingFile(targetFile, bytes.length, digest)) {
+            return targetFile;
+        }
+
+        Files.createDirectories(targetDir);
+        Path tmpFile = Files.createTempFile(targetDir, fileName + ".", ".tmp");
+        try {
+            Files.write(tmpFile, bytes);
+            markReadableExecutable(tmpFile);
+            try {
+                Files.move(tmpFile, targetFile, StandardCopyOption.ATOMIC_MOVE);
+                return targetFile;
+            } catch (AtomicMoveNotSupportedException e) {
+                try {
+                    Files.move(tmpFile, targetFile, StandardCopyOption.REPLACE_EXISTING);
+                    return targetFile;
+                } catch (IOException raceEx) {
+                    if (isMatchingFile(targetFile, bytes.length, digest)) {
+                        return targetFile;
+                    }
+                    throw raceEx;
+                }
+            } catch (FileAlreadyExistsException e) {
+                if (isMatchingFile(targetFile, bytes.length, digest)) {
+                    return targetFile;
+                }
+                Files.move(tmpFile, targetFile, StandardCopyOption.REPLACE_EXISTING);
+                return targetFile;
+            } catch (AccessDeniedException e) {
+                if (isMatchingFile(targetFile, bytes.length, digest)) {
+                    return targetFile;
+                }
+                throw e;
+            } catch (IOException e) {
+                if (isMatchingFile(targetFile, bytes.length, digest)) {
+                    return targetFile;
+                }
+                throw e;
+            }
+        } finally {
+            try {
+                Files.deleteIfExists(tmpFile);
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private static boolean isMatchingFile(Path path, long expectedSize, byte[] expectedDigest) {
+        try {
+            if (!Files.isRegularFile(path) || Files.size(path) != expectedSize) {
+                return false;
+            }
+            byte[] existingBytes = Files.readAllBytes(path);
+            return Arrays.equals(sha256(existingBytes), expectedDigest);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static void markReadableExecutable(Path path) {
+        try {
+            path.toFile().setReadable(true, true);
+            path.toFile().setExecutable(true, true);
+        } catch (SecurityException ignored) {
+        }
+    }
+
+    private static byte[] readAllBytes(InputStream input) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(32768);
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] sha256(byte[] data) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return md.digest(data);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 MessageDigest unavailable", e);
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        char[] hex = new char[bytes.length * 2];
+        final char[] digits = "0123456789abcdef".toCharArray();
+        for (int i = 0; i < bytes.length; i++) {
+            int v = bytes[i] & 0xFF;
+            hex[i * 2] = digits[v >>> 4];
+            hex[i * 2 + 1] = digits[v & 0x0F];
+        }
+        return new String(hex);
+    }
+}

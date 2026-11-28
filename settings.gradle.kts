@@ -1,0 +1,26 @@
+pluginManagement {
+    includeBuild("build-logic")
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+    }
+}
+
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+    }
+}
+
+rootProject.name = "jgdt"
+
+include(
+    ":modules:renderdoc",
+    ":modules:nvtx",
+    ":modules:tracy",
+    ":modules:itt",
+    ":modules:pix",
+    ":modules:profiler",
+    ":samples:lwjgl2-opengl",
+    ":samples:lwjgl3-vulkan",
+)

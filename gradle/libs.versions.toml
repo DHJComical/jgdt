@@ -1,0 +1,23 @@
+[versions]
+zig = "0.17.1"
+junit = "5.11.4"
+spotless = "8.12.0"
+openjavaformat = "21.1.2"
+lwjgl2 = "2.9.3"
+lwjgl3 = "3.3.6"
+renderdoc-header = "1.7.0"
+nvtx = "3.7.0"
+tracy = "0.15.0"
+ittapi = "3.28.4"
+pix = "1.0.240308001"
+
+[libraries]
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+spotless-gradle-plugin = { module = "com.diffplug.spotless:com.diffplug.spotless.gradle.plugin", version.ref = "spotless" }
+openjavaformat-gradle-plugin = { module = "dev.openjavaformat.java-format:dev.openjavaformat.java-format.gradle.plugin", version.ref = "openjavaformat" }
+lwjgl2 = { module = "org.lwjgl.lwjgl:lwjgl", version.ref = "lwjgl2" }
+lwjgl2-platform = { module = "org.lwjgl.lwjgl:lwjgl-platform", version.ref = "lwjgl2" }
+lwjgl3-core = { module = "org.lwjgl:lwjgl", version.ref = "lwjgl3" }
+lwjgl3-glfw = { module = "org.lwjgl:lwjgl-glfw", version.ref = "lwjgl3" }
+lwjgl3-vulkan = { module = "org.lwjgl:lwjgl-vulkan", version.ref = "lwjgl3" }

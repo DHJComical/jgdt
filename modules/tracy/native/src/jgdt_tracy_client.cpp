@@ -1,0 +1,14 @@
+#if defined(_WIN32) && (defined(__aarch64__) || defined(_M_ARM64))
+#include <windows.h>
+#ifndef ARM64_CNTVCT_EL0
+#define ARM64_CNTVCT_EL0 (((3 & 1) << 14) | ((3 & 7) << 11) | ((14 & 15) << 7) | ((0 & 15) << 3) | (2 & 7))
+#endif
+static inline long long _ReadStatusReg(int reg) {
+    (void)reg;
+    long long val = 0;
+    __asm__ __volatile__("mrs %0, cntvct_el0" : "=r"(val));
+    return val;
+}
+#endif
+
+#include "TracyClient.cpp"

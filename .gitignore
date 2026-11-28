@@ -1,0 +1,26 @@
+# Build
+.kotlin/
+.zig-cache/
+.gradle/
+build/
+bin/
+out/
+zig-out/
+
+# IDEs & Tools
+.idea/
+.vscode/
+.devin/
+*.iml
+*.ipr
+*.iws
+*.code-workspace
+
+# Logs & OS
+captures/
+hs_err_pid*
+replay_pid*
+*.log
+*.rdc
+.DS_Store
+Thumbs.db

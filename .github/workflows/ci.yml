@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  build-and-verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Zig toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/jgdt-zig
+          key: jgdt-zig-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Build, test, and verify all modules and samples
+        run: ./gradlew check build publishToMavenLocal :samples:lwjgl3-vulkan:run --args="--headless-verify" -Pjgdt.allTargets=true
+
+      - name: Verify artifact layouts and MR-JAR bytecode versions
+        shell: bash
+        run: |
+          # RenderDoc (4 embedded natives + MR-JAR Java 25 FFM)
+          RD_JAR="modules/renderdoc/build/libs/jgdt-renderdoc-0.1.0.jar"
+          test -f "$RD_JAR"
+          test "$(wc -c < "$RD_JAR")" -lt 524288
+          for p in windows-x86_64/jgdt_renderdoc.dll windows-aarch64/jgdt_renderdoc.dll linux-x86_64/libjgdt_renderdoc.so linux-aarch64/libjgdt_renderdoc.so; do
+            jar tf "$RD_JAR" | grep -q "META-INF/natives/$p"
+          done
+          jar tf "$RD_JAR" | grep -q "META-INF/versions/25/net/morphismmc/jgdt/renderdoc/RenderDocNatives.class"
+
+          # NVTX (4 embedded natives + MR-JAR Java 25 FFM)
+          NV_JAR="modules/nvtx/build/libs/jgdt-nvtx-0.1.0.jar"
+          test -f "$NV_JAR"
+          test "$(wc -c < "$NV_JAR")" -lt 524288
+          for p in windows-x86_64/jgdt_nvtx.dll windows-aarch64/jgdt_nvtx.dll linux-x86_64/libjgdt_nvtx.so linux-aarch64/libjgdt_nvtx.so; do
+            jar tf "$NV_JAR" | grep -q "META-INF/natives/$p"
+          done
+          jar tf "$NV_JAR" | grep -q "META-INF/versions/25/net/morphismmc/jgdt/nvtx/NvtxNatives.class"
+
+          # Tracy (base MR-JAR Java 25 FFM + 6 classifier JARs)
+          TR_VER=$(grep -E '^version=' modules/tracy/gradle.properties | cut -d'=' -f2- | tr -d '\r')
+          TR_JAR="modules/tracy/build/libs/jgdt-tracy-${TR_VER}.jar"
+          test -f "$TR_JAR"
+          jar tf "$TR_JAR" | grep -q "META-INF/versions/25/net/morphismmc/jgdt/tracy/TracyNatives.class"
+          for c in windows-x86_64 windows-aarch64 linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64; do
+            test -f "modules/tracy/build/libs/jgdt-tracy-${TR_VER}-natives-${c}.jar"
+          done
+
+          # Verify Java 8 base bytecode (major 52) vs Java 25 MR-JAR overlay (major 69)
+          TMP_CHK=$(mktemp -d)
+          unzip -q "$TR_JAR" net/morphismmc/jgdt/tracy/Tracy.class META-INF/versions/25/net/morphismmc/jgdt/tracy/TracyNatives.class -d "$TMP_CHK"
+          javap -v "$TMP_CHK/net/morphismmc/jgdt/tracy/Tracy.class" | grep -q "major version: 52"
+          javap -v "$TMP_CHK/META-INF/versions/25/net/morphismmc/jgdt/tracy/TracyNatives.class" | grep -q "major version: 69"
+          rm -rf "$TMP_CHK"
+
+          # Intel ITT (6 embedded natives + MR-JAR Java 25 FFM)
+          ITT_JAR="modules/itt/build/libs/jgdt-itt-0.1.0.jar"
+          test -f "$ITT_JAR"
+          for p in windows-x86_64/jgdt_itt.dll windows-aarch64/jgdt_itt.dll linux-x86_64/libjgdt_itt.so linux-aarch64/libjgdt_itt.so macos-x86_64/libjgdt_itt.dylib macos-aarch64/libjgdt_itt.dylib; do
+            jar tf "$ITT_JAR" | grep -q "META-INF/natives/$p"
+          done
+          jar tf "$ITT_JAR" | grep -q "META-INF/versions/25/net/morphismmc/jgdt/itt/IttNatives.class"
+
+          # PIX (2 Windows natives + MR-JAR Java 25 FFM)
+          PIX_JAR="modules/pix/build/libs/jgdt-pix-0.1.0.jar"
+          test -f "$PIX_JAR"
+          test "$(wc -c < "$PIX_JAR")" -lt 524288
+          for p in windows-x86_64/jgdt_pix.dll windows-aarch64/jgdt_pix.dll; do
+            jar tf "$PIX_JAR" | grep -q "META-INF/natives/$p"
+          done
+          jar tf "$PIX_JAR" | grep -q "META-INF/versions/25/net/morphismmc/jgdt/pix/PixNatives.class"
+
+          # Profiler aggregator JAR (pure Java, no natives/MR-JAR)
+          test -f "modules/profiler/build/libs/jgdt-profiler-0.1.0.jar"
+
+  macos-runtime-verify:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Zig toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/jgdt-zig
+          key: jgdt-zig-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Verify native dylib loading and all module tests on macOS JVM
+        run: ./gradlew :modules:tracy:test :modules:itt:test :modules:renderdoc:test :modules:nvtx:test :modules:pix:test :modules:profiler:test
+
+  jni-path-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 11 (test toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 11
+
+      - name: Set up JDK 25 (Gradle daemon, keep as JAVA_HOME)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Zig toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches/jgdt-zig
+          key: jgdt-zig-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Run all module tests on a JDK 11 test JVM (JNI path, no FFM)
+        run: ./gradlew test -Pjgdt.testJavaVersion=11 -Porg.gradle.java.installations.paths="$JAVA_HOME_11_X64"
