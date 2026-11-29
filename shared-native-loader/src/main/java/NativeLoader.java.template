@@ -6,16 +6,22 @@ import java.io.InputStream;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Package-private native library loader generated at compile time per jgdt module.
@@ -24,6 +30,7 @@ import java.util.Map;
 final class NativeLoader {
 
     private static final String JNI_PATH_PROPERTY = "jgdt.jni.path";
+    private static final String CACHE_DIR_PROPERTY = "jgdt.cache.dir";
 
     /**
      * {@code -Djgdt.jni.path.<libBaseName>} takes precedence over the global
@@ -60,8 +67,15 @@ final class NativeLoader {
      * {@code SymbolLookup.libraryLookup} instead of the JNI mechanism.
      */
     static synchronized Path resolveLibraryPath(String libBaseName) {
+        Path loaded = LOADED_PATHS.get(libBaseName);
+        if (loaded != null) {
+            return loaded;
+        }
         try {
-            return resolveLibraryPathOrThrow(libBaseName);
+            Path path = resolveLibraryPathOrThrow(libBaseName);
+            LOADED_PATHS.put(libBaseName, path);
+            LOAD_ERRORS.remove(libBaseName);
+            return path;
         } catch (Throwable t) {
             LOAD_ERRORS.put(libBaseName, t);
             return null;
@@ -78,7 +92,7 @@ final class NativeLoader {
             if (Files.isDirectory(path)) {
                 path = path.resolve(mapLibraryFileName(libBaseName, detectOs()));
             }
-            if (!Files.isRegularFile(path)) {
+            if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                 throw new UnsatisfiedLinkError("Native library override not found: " + path);
             }
             return path;
@@ -95,20 +109,28 @@ final class NativeLoader {
 
         String fileName = mapLibraryFileName(libBaseName, os);
         String resPath = resourcePath(os, arch, fileName);
-        InputStream stream = NativeLoader.class.getResourceAsStream(resPath);
-        if (stream == null) {
-            throw new UnsatisfiedLinkError("Bundled native library not found in JAR: " + resPath);
-        }
-
-        Path cacheRoot = Paths.get(System.getProperty("java.io.tmpdir"), "jgdt");
-        try {
-            return extractToCache(stream, libBaseName, fileName, cacheRoot).toAbsolutePath();
-        } finally {
-            try {
-                stream.close();
-            } catch (IOException ignored) {
+        Path cacheRoot = resolveCacheRoot();
+        try (InputStream stream = NativeLoader.class.getResourceAsStream(resPath)) {
+            if (stream == null) {
+                throw new UnsatisfiedLinkError("Bundled native library not found in JAR: " + resPath);
             }
+            return extractToCache(stream, libBaseName, fileName, cacheRoot).toAbsolutePath();
         }
+    }
+
+    /**
+     * {@code -Djgdt.cache.dir} overrides the extraction root (e.g. when tmpdir
+     * is mounted noexec). Otherwise a per-user subdirectory of tmpdir is used
+     * so a shared {@code /tmp} cannot collide between OS users.
+     */
+    private static Path resolveCacheRoot() {
+        String override = System.getProperty(CACHE_DIR_PROPERTY);
+        if (override != null && !override.trim().isEmpty()) {
+            return Paths.get(override.trim());
+        }
+        String user = System.getProperty("user.name", "default");
+        return Paths.get(System.getProperty("java.io.tmpdir"),
+            "jgdt-" + user.replaceAll("[^A-Za-z0-9._-]", "_"));
     }
 
     static synchronized Path getLoadedPath(String libBaseName) {
@@ -133,7 +155,7 @@ final class NativeLoader {
         if (osName.contains("mac") || osName.contains("darwin")) {
             return "macos";
         }
-        if (osName.contains("nux") || osName.contains("nix") || osName.contains("aix")) {
+        if (osName.contains("nux")) {
             return "linux";
         }
         return null;
@@ -178,10 +200,11 @@ final class NativeLoader {
         }
 
         Files.createDirectories(targetDir);
+        markOwnerOnly(targetDir);
         Path tmpFile = Files.createTempFile(targetDir, fileName + ".", ".tmp");
         try {
             Files.write(tmpFile, bytes);
-            markReadableExecutable(tmpFile);
+            markOwnerOnly(tmpFile);
             try {
                 Files.move(tmpFile, targetFile, StandardCopyOption.ATOMIC_MOVE);
                 return targetFile;
@@ -222,7 +245,9 @@ final class NativeLoader {
 
     private static boolean isMatchingFile(Path path, long expectedSize, byte[] expectedDigest) {
         try {
-            if (!Files.isRegularFile(path) || Files.size(path) != expectedSize) {
+            BasicFileAttributes attrs = Files.readAttributes(
+                path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile() || attrs.size() != expectedSize) {
                 return false;
             }
             byte[] existingBytes = Files.readAllBytes(path);
@@ -232,11 +257,25 @@ final class NativeLoader {
         }
     }
 
-    private static void markReadableExecutable(Path path) {
+    /**
+     * Restricts {@code path} to the current owner (POSIX rwx------ where
+     * supported). Keeps another OS user's tampered or unreadable cache entry
+     * from being picked up on shared tmpdirs.
+     */
+    private static void markOwnerOnly(Path path) {
         try {
-            path.toFile().setReadable(true, true);
-            path.toFile().setExecutable(true, true);
-        } catch (SecurityException ignored) {
+            if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+                Set<PosixFilePermission> perms = EnumSet.of(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE);
+                Files.setPosixFilePermissions(path, perms);
+            } else {
+                path.toFile().setReadable(true, true);
+                path.toFile().setWritable(true, true);
+                path.toFile().setExecutable(true, true);
+            }
+        } catch (IOException | SecurityException | UnsupportedOperationException ignored) {
         }
     }
 

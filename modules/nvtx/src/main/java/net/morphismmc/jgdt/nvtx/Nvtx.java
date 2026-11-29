@@ -65,8 +65,8 @@ public final class Nvtx {
         if (!NvtxNatives.ensureLoaded()) {
             return NvtxRange.NO_OP;
         }
-        NvtxNatives.nativeRangePush(message, argbColor, category);
-        return new NvtxRange(0L, true);
+        int rc = NvtxNatives.nativeRangePush(message, argbColor, category);
+        return rc < 0 ? NvtxRange.NO_OP : new NvtxRange(null, true);
     }
 
     public static long startRange(String message) {

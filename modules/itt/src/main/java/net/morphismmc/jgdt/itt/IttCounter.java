@@ -1,51 +1,98 @@
 package net.morphismmc.jgdt.itt;
 
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Intel ITT counter wrapper supporting U64/S64/DOUBLE updates.
  */
 public final class IttCounter implements AutoCloseable {
 
-    private final long handle;
-    private final AtomicBoolean destroyed = new AtomicBoolean(false);
+    private static final int CLOSED = 1 << 30;
 
-    IttCounter(long handle) {
+    private final long handle;
+    private final IttCounterType type;
+    // High bit = closed; low bits = in-flight native calls. close() sets the
+    // flag and drains in-flight callers so the handle is never destroyed
+    // while another thread is still inside a native call.
+    private final AtomicInteger refs = new AtomicInteger(0);
+
+    IttCounter(long handle, IttCounterType type) {
         this.handle = handle;
+        this.type = type;
+    }
+
+    private boolean enter() {
+        while (true) {
+            int r = refs.get();
+            if ((r & CLOSED) != 0) {
+                return false;
+            }
+            if (refs.compareAndSet(r, r + 1)) {
+                return true;
+            }
+        }
     }
 
     public boolean isAvailable() {
-        return handle != 0L && !destroyed.get();
+        return handle != 0L && (refs.get() & CLOSED) == 0;
     }
 
     public void setValue(long value) {
-        if (isAvailable()) {
-            IttNatives.nativeCounterSetLong(handle, value);
+        if (handle != 0L && enter()) {
+            try {
+                IttNatives.nativeCounterSetLong(handle, type.nativeValue(), value);
+            } finally {
+                refs.decrementAndGet();
+            }
         }
     }
 
     public void setValue(double value) {
-        if (isAvailable()) {
-            IttNatives.nativeCounterSetDouble(handle, value);
+        if (handle != 0L && enter()) {
+            try {
+                IttNatives.nativeCounterSetDouble(handle, type.nativeValue(), value);
+            } finally {
+                refs.decrementAndGet();
+            }
         }
     }
 
     public void increment(long delta) {
-        if (isAvailable() && delta >= 0L) {
-            IttNatives.nativeCounterIncDelta(handle, delta);
+        if (handle != 0L && delta >= 0L && enter()) {
+            try {
+                IttNatives.nativeCounterIncDelta(handle, delta);
+            } finally {
+                refs.decrementAndGet();
+            }
         }
     }
 
     public void decrement(long delta) {
-        if (isAvailable() && delta >= 0L) {
-            IttNatives.nativeCounterDecDelta(handle, delta);
+        if (handle != 0L && delta >= 0L && enter()) {
+            try {
+                IttNatives.nativeCounterDecDelta(handle, delta);
+            } finally {
+                refs.decrementAndGet();
+            }
         }
     }
 
     @Override
     public void close() {
-        if (handle != 0L && destroyed.compareAndSet(false, true)) {
-            IttNatives.nativeCounterDestroy(handle);
+        while (true) {
+            int r = refs.get();
+            if ((r & CLOSED) != 0) {
+                return;
+            }
+            if (refs.compareAndSet(r, r | CLOSED)) {
+                while ((refs.get() & ~CLOSED) != 0) {
+                    Thread.yield();
+                }
+                if (handle != 0L) {
+                    IttNatives.nativeCounterDestroy(handle);
+                }
+                return;
+            }
         }
     }
 }

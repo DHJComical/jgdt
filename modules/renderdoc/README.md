@@ -23,7 +23,7 @@ if (rdoc.isAvailable()) {
         renderFrame();
     }
     // RenderDoc 1.7.0+ object & command annotations:
-    rdoc.setGLObjectAnnotation(0L, 0x1701 /* GL_TEXTURE */, texId, "material.name", "stone");
+    rdoc.setGLObjectAnnotation(0L, 0x1702 /* GL_TEXTURE */, texId, "material.name", "stone");
 }
 ```
 

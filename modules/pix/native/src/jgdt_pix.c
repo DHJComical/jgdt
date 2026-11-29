@@ -7,7 +7,7 @@
 #include <windows.h>
 #endif
 
-#include "net_morphismmc_jgdt_pix_PixNatives.h"
+#include "jgdt_pix.h"
 
 #if defined(_WIN32)
 
@@ -46,12 +46,24 @@ typedef struct JgdtPixContext {
 
 static JgdtPixContext g_pix = { 0 };
 
+/* Serializes bind/probe/init writes to g_pix. Readers on the per-frame event
+ * path stay lock-free: each function pointer is checked individually before
+ * use, so a partially published context degrades gracefully rather than
+ * crashing. */
+static SRWLOCK g_pix_lock = SRWLOCK_INIT;
+
 #define PIX_EVENT_END_EVENT   0x00
 #define PIX_EVENT_BEGIN_EVENT 0x01
 #define PIX_EVENT_SET_MARKER  0x02
 
 #define PIX_EVENT_METADATA_HAS_COLOR      0xF0
 #define PIX_EVENT_METADATA_STRING_IS_ANSI 0x02
+
+/* Bit 32 of the color argument tags a palette index produced by
+ * Pix.colorIndex() — unreachable by 32-bit ARGB colors. Per pix3.h, an
+ * indexed event emits no color QWORD; the index rides in the metadata
+ * byte's high nibble via PIXEncodeIndexColor ((index & 7) << 4). */
+#define PIX_COLOR_INDEX_TAG (1ULL << 32)
 
 #define PIX_EVENTS_SAFE_FAST_COPY_QWORDS 62
 #define PIX_EVENTS_BLOCK_END_MARKER      0x00000000000FFF80ULL
@@ -129,6 +141,7 @@ static void pix_bind_runtime(HMODULE mod) {
     if (mod == NULL) {
         return;
     }
+    AcquireSRWLockExclusive(&g_pix_lock);
     g_pix.runtime_mod = mod;
     if (g_pix.get_thread_info == NULL) {
         g_pix.get_thread_info = (PFN_PIXGetThreadInfo)(void *)GetProcAddress(mod, "PIXGetThreadInfo");
@@ -142,12 +155,14 @@ static void pix_bind_runtime(HMODULE mod) {
     if (g_pix.notify_wake == NULL) {
         g_pix.notify_wake = (PFN_PIXNotifyWakeFromFenceSignal)(void *)GetProcAddress(mod, "PIXNotifyWakeFromFenceSignal");
     }
+    ReleaseSRWLockExclusive(&g_pix_lock);
 }
 
 static void pix_bind_capturer(HMODULE mod) {
     if (mod == NULL) {
         return;
     }
+    AcquireSRWLockExclusive(&g_pix_lock);
     g_pix.capturer_mod = mod;
     if (g_pix.begin_capture2 == NULL) {
         g_pix.begin_capture2 = (PFN_PIXBeginCapture2)(void *)GetProcAddress(mod, "PIXBeginCapture2");
@@ -164,6 +179,7 @@ static void pix_bind_capturer(HMODULE mod) {
     if (g_pix.set_target_window == NULL) {
         g_pix.set_target_window = (PFN_PIXSetTargetWindow)(void *)GetProcAddress(mod, "PIXSetTargetWindow");
     }
+    ReleaseSRWLockExclusive(&g_pix_lock);
 }
 
 static void pix_probe_attached_modules(void) {
@@ -219,27 +235,7 @@ static HMODULE pix_find_latest_in_program_files(const wchar_t *dllName) {
     return LoadLibraryW(fullPath);
 }
 
-static wchar_t *jstring_to_wide(JNIEnv *env, jstring str) {
-    if (str == NULL) {
-        return NULL;
-    }
-    jsize len = (*env)->GetStringLength(env, str);
-    const jchar *chars = (*env)->GetStringChars(env, str, NULL);
-    if (chars == NULL) {
-        return NULL;
-    }
-    wchar_t *wstr = (wchar_t *)malloc(((size_t)len + 1) * sizeof(wchar_t));
-    if (wstr != NULL) {
-        for (jsize i = 0; i < len; i++) {
-            wstr[i] = (wchar_t)chars[i];
-        }
-        wstr[len] = L'\0';
-    }
-    (*env)->ReleaseStringChars(env, str, chars);
-    return wstr;
-}
-
-static void pix_emit_cpu_event(uint8_t eventType, jlong color, const char *nameUtf8) {
+static void pix_emit_cpu_event(uint8_t eventType, uint64_t color, const char *nameUtf8) {
     if (g_pix.get_thread_info == NULL || g_pix.replace_block == NULL) {
         return;
     }
@@ -265,13 +261,32 @@ static void pix_emit_cpu_event(uint8_t eventType, jlong color, const char *nameU
     }
 
     limit += PIX_EVENTS_SAFE_FAST_COPY_QWORDS;
+    /* eventSize is a 7-bit field capping an event at 127 QWORDs (eventInfo +
+     * color + string); bound the string copy so a long name cannot overflow
+     * the field and corrupt every following event in the block. */
+    const uint64_t *eventMax = ti->destination + 127;
+    if (eventMax < limit) {
+        limit = eventMax;
+    }
     uint64_t *eventDest = destination++;
-    *destination++ = (uint64_t)color;
+    uint8_t metadata = PIX_EVENT_METADATA_STRING_IS_ANSI;
+    if (color & PIX_COLOR_INDEX_TAG) {
+        /* Indexed palette color: no color QWORD; index in metadata nibble. */
+        metadata |= ((uint8_t)color & 0x7u) << 4;
+    } else {
+        *destination++ = color;
+        metadata |= PIX_EVENT_METADATA_HAS_COLOR;
+    }
     pix_copy_ansi_string(&destination, limit, nameUtf8 != NULL ? nameUtf8 : "");
+    if (destination > ti->destination + 2) {
+        /* A truncated string may end without a NUL byte; forcing the last
+         * byte to zero terminates it (bytes after an earlier NUL are
+         * don't-care padding for PIX readers). */
+        destination[-1] &= 0x00FFFFFFFFFFFFFFULL;
+    }
     *destination = PIX_EVENTS_BLOCK_END_MARKER;
 
     uint8_t eventSize = (uint8_t)(destination - ti->destination);
-    uint8_t metadata = PIX_EVENT_METADATA_HAS_COLOR | PIX_EVENT_METADATA_STRING_IS_ANSI;
     *eventDest = pix_encode_event_info(time, eventType, eventSize, metadata);
     ti->destination = destination;
 }
@@ -305,28 +320,26 @@ static void pix_emit_cpu_end_event(void) {
     ti->destination = destination;
 }
 
-static jlong current_ctx_handle(void) {
+static uint64_t current_ctx_handle(void) {
     if (g_pix.get_thread_info != NULL || g_pix.begin_capture2 != NULL || g_pix.report_counter != NULL) {
-        return (jlong)(uintptr_t)&g_pix;
+        return (uint64_t)(uintptr_t)&g_pix;
     }
     return 0;
 }
 
 #endif // _WIN32
 
-/* ---- Plain-C ABI entry points for Java 22+ Panama FFM fast path ---- */
-
-JNIEXPORT void jgdt_pix_begin_event_utf8(uint64_t handle, uint64_t color, const char *nameUtf8) {
+JGDT_EXPORT void jgdt_pix_begin_event_utf8(uint64_t handle, uint64_t color, const char *nameUtf8) {
 #if defined(_WIN32)
     if (handle != 0ULL && nameUtf8 != NULL) {
-        pix_emit_cpu_event(PIX_EVENT_BEGIN_EVENT, (jlong)color, nameUtf8);
+        pix_emit_cpu_event(PIX_EVENT_BEGIN_EVENT, color, nameUtf8);
     }
 #else
     (void)handle; (void)color; (void)nameUtf8;
 #endif
 }
 
-JNIEXPORT void jgdt_pix_end_event(uint64_t handle) {
+JGDT_EXPORT void jgdt_pix_end_event(uint64_t handle) {
 #if defined(_WIN32)
     if (handle != 0ULL) {
         pix_emit_cpu_end_event();
@@ -336,26 +349,26 @@ JNIEXPORT void jgdt_pix_end_event(uint64_t handle) {
 #endif
 }
 
-JNIEXPORT void jgdt_pix_set_marker_utf8(uint64_t handle, uint64_t color, const char *nameUtf8) {
+JGDT_EXPORT void jgdt_pix_set_marker_utf8(uint64_t handle, uint64_t color, const char *nameUtf8) {
 #if defined(_WIN32)
     if (handle != 0ULL && nameUtf8 != NULL) {
-        pix_emit_cpu_event(PIX_EVENT_SET_MARKER, (jlong)color, nameUtf8);
+        pix_emit_cpu_event(PIX_EVENT_SET_MARKER, color, nameUtf8);
     }
 #else
     (void)handle; (void)color; (void)nameUtf8;
 #endif
 }
 
-JNIEXPORT uint64_t jgdt_pix_attach(void) {
+JGDT_EXPORT uint64_t jgdt_pix_attach(void) {
 #if defined(_WIN32)
     pix_probe_attached_modules();
-    return (uint64_t)(uintptr_t)current_ctx_handle();
+    return current_ctx_handle();
 #else
     return 0ULL;
 #endif
 }
 
-JNIEXPORT uint64_t jgdt_pix_load_utf16(const uint16_t *pathUtf16) {
+JGDT_EXPORT uint64_t jgdt_pix_load_utf16(const uint16_t *pathUtf16) {
 #if defined(_WIN32)
     const wchar_t *wpath = (const wchar_t *)pathUtf16;
     pix_probe_attached_modules();
@@ -376,7 +389,14 @@ JNIEXPORT uint64_t jgdt_pix_load_utf16(const uint16_t *pathUtf16) {
         } else {
             pix_bind_runtime(LoadLibraryW(wpath));
         }
-        return (uint64_t)(uintptr_t)current_ctx_handle();
+        return current_ctx_handle();
+    }
+
+    /* An empty explicit path counts as "attempted and failed": keep whatever the
+     * probe found but never fall back to a default bind. Only a NULL path
+     * triggers the default bind below. */
+    if (wpath != NULL) {
+        return current_ctx_handle();
     }
 
     if (g_pix.runtime_mod == NULL) {
@@ -386,14 +406,14 @@ JNIEXPORT uint64_t jgdt_pix_load_utf16(const uint16_t *pathUtf16) {
         }
         pix_bind_runtime(mod);
     }
-    return (uint64_t)(uintptr_t)current_ctx_handle();
+    return current_ctx_handle();
 #else
     (void)pathUtf16;
     return 0ULL;
 #endif
 }
 
-JNIEXPORT int32_t jgdt_pix_load_capturer(int32_t gpuCapturer) {
+JGDT_EXPORT int32_t jgdt_pix_load_capturer(int32_t gpuCapturer) {
 #if defined(_WIN32)
     const wchar_t *dll = gpuCapturer != 0 ? L"WinPixGpuCapturer.dll" : L"WinPixTimingCapturer.dll";
     HMODULE mod = GetModuleHandleW(dll);
@@ -414,7 +434,7 @@ JNIEXPORT int32_t jgdt_pix_load_capturer(int32_t gpuCapturer) {
 #endif
 }
 
-JNIEXPORT void jgdt_pix_report_counter_utf16(uint64_t handle, const uint16_t *nameUtf16, float value) {
+JGDT_EXPORT void jgdt_pix_report_counter_utf16(uint64_t handle, const uint16_t *nameUtf16, float value) {
 #if defined(_WIN32)
     if (handle != 0ULL && nameUtf16 != NULL && g_pix.report_counter != NULL) {
         g_pix.report_counter((const wchar_t *)nameUtf16, value);
@@ -424,7 +444,7 @@ JNIEXPORT void jgdt_pix_report_counter_utf16(uint64_t handle, const uint16_t *na
 #endif
 }
 
-JNIEXPORT int32_t jgdt_pix_begin_capture_utf16(uint64_t handle, int32_t flags, const uint16_t *fileNameUtf16) {
+JGDT_EXPORT int32_t jgdt_pix_begin_capture_utf16(uint64_t handle, int32_t flags, const uint16_t *fileNameUtf16) {
 #if defined(_WIN32)
     if (handle == 0ULL || g_pix.begin_capture2 == NULL) {
         return (int32_t)E_FAIL;
@@ -432,9 +452,12 @@ JNIEXPORT int32_t jgdt_pix_begin_capture_utf16(uint64_t handle, int32_t flags, c
     if (fileNameUtf16 == NULL) {
         return (int32_t)g_pix.begin_capture2((DWORD)flags, NULL);
     }
+    /* PIXCaptureParameters/TimingCaptureParameters grew fields in newer
+     * WinPixEventRuntime releases; pass an oversized zeroed buffer so the
+     * runtime never reads past our stack allocation. */
     struct {
         const wchar_t *FileName;
-        uint32_t Padding[16];
+        uint8_t Padding[512 - sizeof(const wchar_t *)];
     } params;
     memset(&params, 0, sizeof(params));
     params.FileName = (const wchar_t *)fileNameUtf16;
@@ -445,7 +468,7 @@ JNIEXPORT int32_t jgdt_pix_begin_capture_utf16(uint64_t handle, int32_t flags, c
 #endif
 }
 
-JNIEXPORT int32_t jgdt_pix_end_capture(uint64_t handle, int32_t discard) {
+JGDT_EXPORT int32_t jgdt_pix_end_capture(uint64_t handle, int32_t discard) {
 #if defined(_WIN32)
     if (handle == 0ULL || g_pix.end_capture == NULL) {
         return (int32_t)E_FAIL;
@@ -457,7 +480,7 @@ JNIEXPORT int32_t jgdt_pix_end_capture(uint64_t handle, int32_t discard) {
 #endif
 }
 
-JNIEXPORT int32_t jgdt_pix_get_capture_state(uint64_t handle) {
+JGDT_EXPORT int32_t jgdt_pix_get_capture_state(uint64_t handle) {
 #if defined(_WIN32)
     if (handle == 0ULL || g_pix.get_capture_state == NULL) {
         return 0;
@@ -469,7 +492,7 @@ JNIEXPORT int32_t jgdt_pix_get_capture_state(uint64_t handle) {
 #endif
 }
 
-JNIEXPORT int32_t jgdt_pix_gpu_capture_next_frames_utf16(uint64_t handle, const uint16_t *fileNameUtf16, int32_t numFrames) {
+JGDT_EXPORT int32_t jgdt_pix_gpu_capture_next_frames_utf16(uint64_t handle, const uint16_t *fileNameUtf16, int32_t numFrames) {
 #if defined(_WIN32)
     if (handle == 0ULL || g_pix.gpu_capture_next_frames == NULL || fileNameUtf16 == NULL) {
         return (int32_t)E_FAIL;
@@ -481,251 +504,12 @@ JNIEXPORT int32_t jgdt_pix_gpu_capture_next_frames_utf16(uint64_t handle, const 
 #endif
 }
 
-JNIEXPORT int32_t jgdt_pix_set_target_window(uint64_t handle, uint64_t hwnd) {
+JGDT_EXPORT int32_t jgdt_pix_set_target_window(uint64_t handle, uint64_t hwnd) {
 #if defined(_WIN32)
     if (handle == 0ULL || g_pix.set_target_window == NULL) {
         return (int32_t)E_FAIL;
     }
     return (int32_t)g_pix.set_target_window((HWND)(uintptr_t)hwnd);
-#else
-    (void)handle; (void)hwnd;
-    return -1;
-#endif
-}
-
-/* ---- Standard JNI entry points ---- */
-
-JNIEXPORT jlong JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeAttach
-  (JNIEnv *env, jclass cls) {
-    (void)env;
-    (void)cls;
-#if defined(_WIN32)
-    pix_probe_attached_modules();
-    return current_ctx_handle();
-#else
-    return 0;
-#endif
-}
-
-JNIEXPORT jlong JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeLoad
-  (JNIEnv *env, jclass cls, jstring explicitPath) {
-    (void)cls;
-#if defined(_WIN32)
-    pix_probe_attached_modules();
-    if (explicitPath != NULL) {
-        wchar_t *wpath = jstring_to_wide(env, explicitPath);
-        if (wpath != NULL) {
-            DWORD attrs = GetFileAttributesW(wpath);
-            if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-                size_t len = wcslen(wpath);
-                wchar_t *buf = (wchar_t *)malloc((len + 64) * sizeof(wchar_t));
-                if (buf != NULL) {
-                    wcscpy(buf, wpath);
-                    if (len > 0 && buf[len - 1] != L'\\' && buf[len - 1] != L'/') {
-                        buf[len++] = L'\\';
-                    }
-                    wcscpy(buf + len, L"WinPixEventRuntime.dll");
-                    pix_bind_runtime(LoadLibraryW(buf));
-                    free(buf);
-                }
-            } else {
-                pix_bind_runtime(LoadLibraryW(wpath));
-            }
-            free(wpath);
-        }
-        return current_ctx_handle();
-    }
-
-    if (g_pix.runtime_mod == NULL) {
-        HMODULE mod = LoadLibraryW(L"WinPixEventRuntime.dll");
-        if (mod == NULL) {
-            mod = pix_find_latest_in_program_files(L"WinPixEventRuntime.dll");
-        }
-        pix_bind_runtime(mod);
-    }
-    return current_ctx_handle();
-#else
-    (void)env;
-    return 0;
-#endif
-}
-
-JNIEXPORT jboolean JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeLoadCapturer
-  (JNIEnv *env, jclass cls, jboolean gpuCapturer) {
-    (void)env;
-    (void)cls;
-#if defined(_WIN32)
-    const wchar_t *dll = gpuCapturer == JNI_TRUE ? L"WinPixGpuCapturer.dll" : L"WinPixTimingCapturer.dll";
-    HMODULE mod = GetModuleHandleW(dll);
-    if (mod == NULL) {
-        mod = LoadLibraryW(dll);
-    }
-    if (mod == NULL) {
-        mod = pix_find_latest_in_program_files(dll);
-    }
-    if (mod != NULL) {
-        pix_bind_capturer(mod);
-        return JNI_TRUE;
-    }
-    return JNI_FALSE;
-#else
-    (void)gpuCapturer;
-    return JNI_FALSE;
-#endif
-}
-
-JNIEXPORT void JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeBeginEvent
-  (JNIEnv *env, jclass cls, jlong handle, jlong color, jstring name) {
-    (void)cls;
-#if defined(_WIN32)
-    if (handle == 0 || name == NULL) {
-        return;
-    }
-    const char *utf = (*env)->GetStringUTFChars(env, name, NULL);
-    if (utf != NULL) {
-        pix_emit_cpu_event(PIX_EVENT_BEGIN_EVENT, color, utf);
-        (*env)->ReleaseStringUTFChars(env, name, utf);
-    }
-#else
-    (void)env; (void)handle; (void)color; (void)name;
-#endif
-}
-
-JNIEXPORT void JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeEndEvent
-  (JNIEnv *env, jclass cls, jlong handle) {
-    (void)env;
-    (void)cls;
-#if defined(_WIN32)
-    if (handle != 0) {
-        pix_emit_cpu_end_event();
-    }
-#else
-    (void)handle;
-#endif
-}
-
-JNIEXPORT void JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeSetMarker
-  (JNIEnv *env, jclass cls, jlong handle, jlong color, jstring name) {
-    (void)cls;
-#if defined(_WIN32)
-    if (handle == 0 || name == NULL) {
-        return;
-    }
-    const char *utf = (*env)->GetStringUTFChars(env, name, NULL);
-    if (utf != NULL) {
-        pix_emit_cpu_event(PIX_EVENT_SET_MARKER, color, utf);
-        (*env)->ReleaseStringUTFChars(env, name, utf);
-    }
-#else
-    (void)env; (void)handle; (void)color; (void)name;
-#endif
-}
-
-JNIEXPORT void JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeReportCounter
-  (JNIEnv *env, jclass cls, jlong handle, jstring name, jfloat value) {
-    (void)cls;
-#if defined(_WIN32)
-    if (handle == 0 || name == NULL || g_pix.report_counter == NULL) {
-        return;
-    }
-    wchar_t *wname = jstring_to_wide(env, name);
-    if (wname != NULL) {
-        g_pix.report_counter(wname, (float)value);
-        free(wname);
-    }
-#else
-    (void)env; (void)handle; (void)name; (void)value;
-#endif
-}
-
-JNIEXPORT jint JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeBeginCapture
-  (JNIEnv *env, jclass cls, jlong handle, jint flags, jstring fileName) {
-    (void)cls;
-#if defined(_WIN32)
-    if (handle == 0 || g_pix.begin_capture2 == NULL) {
-        return (jint)E_FAIL;
-    }
-    if (fileName == NULL) {
-        return (jint)g_pix.begin_capture2((DWORD)flags, NULL);
-    }
-    wchar_t *wfile = jstring_to_wide(env, fileName);
-    if (wfile == NULL) {
-        return (jint)E_OUTOFMEMORY;
-    }
-    struct {
-        const wchar_t *FileName;
-        uint32_t Padding[16];
-    } params;
-    memset(&params, 0, sizeof(params));
-    params.FileName = wfile;
-    HRESULT hr = g_pix.begin_capture2((DWORD)flags, &params);
-    free(wfile);
-    return (jint)hr;
-#else
-    (void)env; (void)handle; (void)flags; (void)fileName;
-    return -1;
-#endif
-}
-
-JNIEXPORT jint JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeEndCapture
-  (JNIEnv *env, jclass cls, jlong handle, jboolean discard) {
-    (void)env;
-    (void)cls;
-#if defined(_WIN32)
-    if (handle == 0 || g_pix.end_capture == NULL) {
-        return (jint)E_FAIL;
-    }
-    return (jint)g_pix.end_capture(discard == JNI_TRUE ? TRUE : FALSE);
-#else
-    (void)handle; (void)discard;
-    return -1;
-#endif
-}
-
-JNIEXPORT jint JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeGetCaptureState
-  (JNIEnv *env, jclass cls, jlong handle) {
-    (void)env;
-    (void)cls;
-#if defined(_WIN32)
-    if (handle == 0 || g_pix.get_capture_state == NULL) {
-        return 0;
-    }
-    return (jint)g_pix.get_capture_state();
-#else
-    (void)handle;
-    return 0;
-#endif
-}
-
-JNIEXPORT jint JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeGpuCaptureNextFrames
-  (JNIEnv *env, jclass cls, jlong handle, jstring fileName, jint numFrames) {
-    (void)cls;
-#if defined(_WIN32)
-    if (handle == 0 || g_pix.gpu_capture_next_frames == NULL || fileName == NULL) {
-        return (jint)E_FAIL;
-    }
-    wchar_t *wfile = jstring_to_wide(env, fileName);
-    if (wfile == NULL) {
-        return (jint)E_OUTOFMEMORY;
-    }
-    HRESULT hr = g_pix.gpu_capture_next_frames(wfile, (UINT32)numFrames);
-    free(wfile);
-    return (jint)hr;
-#else
-    (void)env; (void)handle; (void)fileName; (void)numFrames;
-    return -1;
-#endif
-}
-
-JNIEXPORT jint JNICALL Java_net_morphismmc_jgdt_pix_PixNatives_nativeSetTargetWindow
-  (JNIEnv *env, jclass cls, jlong handle, jlong hwnd) {
-    (void)env;
-    (void)cls;
-#if defined(_WIN32)
-    if (handle == 0 || g_pix.set_target_window == NULL) {
-        return (jint)E_FAIL;
-    }
-    return (jint)g_pix.set_target_window((HWND)(uintptr_t)hwnd);
 #else
     (void)handle; (void)hwnd;
     return -1;

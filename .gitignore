@@ -1,6 +1,7 @@
 # Build
 .kotlin/
 .zig-cache/
+zig-pkg/
 .gradle/
 build/
 bin/

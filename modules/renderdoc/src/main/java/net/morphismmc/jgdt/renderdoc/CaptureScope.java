@@ -43,10 +43,16 @@ public final class CaptureScope implements AutoCloseable {
         if (closed) {
             return discarded;
         }
-        closed = true;
-        discarded = true;
-        succeeded = false;
-        return renderDoc.discardFrameCapture(devicePointer, windowHandle);
+        if (renderDoc.discardFrameCapture(devicePointer, windowHandle)) {
+            closed = true;
+            discarded = true;
+            succeeded = false;
+            return true;
+        }
+        // Discard unsupported (e.g. RenderDoc < 1.4.0): leave the scope open so
+        // close() still ends the capture rather than leaving RenderDoc stuck
+        // mid-capture.
+        return false;
     }
 
     public boolean isSucceeded() {

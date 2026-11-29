@@ -1,58 +1,111 @@
 package net.morphismmc.jgdt.tracy;
 
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Tracy lockable context wrapper for tracking lock contention.
  */
 public final class TracyLock implements AutoCloseable {
 
+    private static final int CLOSED = 1 << 30;
+
     private final long lockPtr;
-    private final AtomicBoolean terminated = new AtomicBoolean(false);
+    // High bit = terminated; low bits = in-flight native calls. close() sets
+    // the flag and drains callers so the context is never terminated while a
+    // thread is still inside a native call.
+    private final AtomicInteger refs = new AtomicInteger(0);
 
     TracyLock(long lockPtr) {
         this.lockPtr = lockPtr;
     }
 
+    private boolean enter() {
+        while (true) {
+            int r = refs.get();
+            if ((r & CLOSED) != 0) {
+                return false;
+            }
+            if (refs.compareAndSet(r, r + 1)) {
+                return true;
+            }
+        }
+    }
+
+    private void exit() {
+        refs.decrementAndGet();
+    }
+
     public boolean isAvailable() {
-        return lockPtr != 0L && !terminated.get();
+        return lockPtr != 0L && (refs.get() & CLOSED) == 0;
     }
 
     public boolean beforeLock() {
-        if (!isAvailable()) {
+        if (!enter()) {
             return false;
         }
-        return TracyNatives.nativeLockBeforeLock(lockPtr);
+        try {
+            return TracyNatives.nativeLockBeforeLock(lockPtr);
+        } finally {
+            exit();
+        }
     }
 
     public void afterLock() {
-        if (isAvailable()) {
-            TracyNatives.nativeLockAfterLock(lockPtr);
+        if (enter()) {
+            try {
+                TracyNatives.nativeLockAfterLock(lockPtr);
+            } finally {
+                exit();
+            }
         }
     }
 
     public void beforeUnlock() {
-        if (isAvailable()) {
-            TracyNatives.nativeLockBeforeUnlock(lockPtr);
+        if (enter()) {
+            try {
+                TracyNatives.nativeLockBeforeUnlock(lockPtr);
+            } finally {
+                exit();
+            }
         }
     }
 
     public void afterTryLock(boolean acquired) {
-        if (isAvailable()) {
-            TracyNatives.nativeLockAfterTryLock(lockPtr, acquired);
+        if (enter()) {
+            try {
+                TracyNatives.nativeLockAfterTryLock(lockPtr, acquired);
+            } finally {
+                exit();
+            }
         }
     }
 
     public void setCustomName(String name) {
-        if (isAvailable() && name != null) {
-            TracyNatives.nativeLockCustomName(lockPtr, name);
+        if (name != null && enter()) {
+            try {
+                TracyNatives.nativeLockCustomName(lockPtr, name);
+            } finally {
+                exit();
+            }
         }
     }
 
     @Override
     public void close() {
-        if (lockPtr != 0L && terminated.compareAndSet(false, true)) {
-            TracyNatives.nativeLockTerminate(lockPtr);
+        while (true) {
+            int r = refs.get();
+            if ((r & CLOSED) != 0) {
+                return;
+            }
+            if (refs.compareAndSet(r, r | CLOSED)) {
+                while ((refs.get() & ~CLOSED) != 0) {
+                    Thread.yield();
+                }
+                if (lockPtr != 0L) {
+                    TracyNatives.nativeLockTerminate(lockPtr);
+                }
+                return;
+            }
         }
     }
 }

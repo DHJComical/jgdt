@@ -131,7 +131,19 @@ public final class Profiler {
         }
         Object[] tokens = new Object[snapshot.length];
         for (int i = 0; i < snapshot.length; i++) {
-            tokens[i] = snapshot[i].pushZone(name, argbColor);
+            try {
+                tokens[i] = snapshot[i].pushZone(name, argbColor);
+            } catch (RuntimeException e) {
+                // Roll back backends that already pushed so their zone stacks
+                // stay balanced; backends push in order so pop in reverse.
+                for (int j = i - 1; j >= 0; j--) {
+                    try {
+                        snapshot[j].popZone(tokens[j]);
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+                throw e;
+            }
         }
         return new ProfileScope(null, null, snapshot, tokens);
     }

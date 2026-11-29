@@ -87,8 +87,15 @@ public interface Pix {
                 | (long) (blue & 0xFF);
     }
 
+    /**
+     * Tag bit marking {@link #colorIndex(int)} values. Bit 32 is unreachable
+     * by 32-bit ARGB colors from {@link #rgb(int, int, int)}; the native layer
+     * strips it and encodes the index into the event metadata byte.
+     */
+    long COLOR_INDEX_TAG = 1L << 32;
+
     static long colorIndex(int index) {
-        return (index & 0x7L) << 4;
+        return COLOR_INDEX_TAG | (index & 0x7L);
     }
 
     boolean isAvailable();

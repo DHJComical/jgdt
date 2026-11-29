@@ -54,11 +54,15 @@ class NoOpRenderDocTest {
         assertFalse(scope.isDiscarded());
 
         CaptureScope discardedScope = rdoc.captureFrame(123L, 456L);
+        // Discard unsupported on NoOp: the scope must stay open so close()
+        // ends the capture rather than leaving RenderDoc stuck mid-capture.
         assertFalse(discardedScope.discard());
-        assertTrue(discardedScope.isClosed());
-        assertTrue(discardedScope.isDiscarded());
-        assertFalse(discardedScope.isSucceeded());
+        assertFalse(discardedScope.isClosed());
+        assertFalse(discardedScope.isDiscarded());
         discardedScope.close();
+        assertTrue(discardedScope.isClosed());
+        assertFalse(discardedScope.isDiscarded());
+        assertFalse(discardedScope.isSucceeded());
 
         assertEquals(AnnotationResult.UNSUPPORTED, rdoc.setObjectAnnotation(0L, 1L, "k", "v"));
         assertEquals(AnnotationResult.UNSUPPORTED, rdoc.setObjectAnnotation(0L, 1L, "k", true));
@@ -67,8 +71,8 @@ class NoOpRenderDocTest {
         assertEquals(AnnotationResult.UNSUPPORTED, rdoc.setObjectAnnotation(0L, 1L, "k", 1.0f));
         assertEquals(AnnotationResult.UNSUPPORTED, rdoc.setObjectAnnotation(0L, 1L, "k", 1.0));
         assertEquals(AnnotationResult.UNSUPPORTED, rdoc.clearObjectAnnotation(0L, 1L, "k"));
-        assertEquals(AnnotationResult.UNSUPPORTED, rdoc.setGLObjectAnnotation(0L, 0x1701, 1, "k", "v"));
-        assertEquals(AnnotationResult.UNSUPPORTED, rdoc.clearGLObjectAnnotation(0L, 0x1701, 1, "k"));
+        assertEquals(AnnotationResult.UNSUPPORTED, rdoc.setGLObjectAnnotation(0L, 0x1702, 1, "k", "v"));
+        assertEquals(AnnotationResult.UNSUPPORTED, rdoc.clearGLObjectAnnotation(0L, 0x1702, 1, "k"));
         assertEquals(AnnotationResult.UNSUPPORTED, rdoc.setCommandAnnotation(0L, 1L, "k", "v"));
         assertEquals(AnnotationResult.UNSUPPORTED, rdoc.setCommandAnnotation(0L, 1L, "k", false));
         assertEquals(AnnotationResult.UNSUPPORTED, rdoc.setCommandAnnotation(0L, 1L, "k", 1));

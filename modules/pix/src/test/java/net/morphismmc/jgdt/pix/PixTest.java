@@ -33,7 +33,10 @@ class PixTest {
         assertFalse(noOp.isAvailable());
         assertEquals(0xFFFF1020L, Pix.rgb(0xFF, 0x10, 0x20));
         assertEquals(0x80112233L, Pix.argb(0x80, 0x11, 0x22, 0x33));
-        assertEquals(0x30L, Pix.colorIndex(3));
+        // Index colors carry a tag bit (bit 32) so the native layer routes
+        // them into the event metadata nibble instead of a color QWORD.
+        assertEquals(Pix.COLOR_INDEX_TAG | 3L, Pix.colorIndex(3));
+        assertEquals(Pix.COLOR_INDEX_TAG, Pix.colorIndex(8));
 
         try (PixEventScope scope = noOp.event("NoOpEvent")) {
             assertFalse(scope.isActive());

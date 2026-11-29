@@ -5,14 +5,16 @@ package net.morphismmc.jgdt.nvtx;
  */
 public final class NvtxRange implements AutoCloseable {
 
-    static final NvtxRange NO_OP = new NvtxRange(0L, false);
+    static final NvtxRange NO_OP = new NvtxRange(null, false);
 
-    private final long domainHandle;
+    // Null for thread-local (implicit domain) ranges; domain ranges delegate
+    // the pop so a destroyed domain can never be dereferenced here.
+    private final ActiveNvtxDomain domain;
     private final boolean active;
     private boolean closed;
 
-    NvtxRange(long domainHandle, boolean active) {
-        this.domainHandle = domainHandle;
+    NvtxRange(ActiveNvtxDomain domain, boolean active) {
+        this.domain = domain;
         this.active = active;
     }
 
@@ -24,10 +26,10 @@ public final class NvtxRange implements AutoCloseable {
     public void close() {
         if (!closed && active) {
             closed = true;
-            if (domainHandle == 0L) {
+            if (domain == null) {
                 NvtxNatives.nativeRangePop();
             } else {
-                NvtxNatives.nativeDomainRangePop(domainHandle);
+                domain.popRange();
             }
         }
     }

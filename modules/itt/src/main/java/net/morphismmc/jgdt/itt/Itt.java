@@ -35,9 +35,9 @@ public final class Itt {
         Objects.requireNonNull(domainName, "domainName");
         Objects.requireNonNull(type, "type");
         if (!IttNatives.ensureLoaded()) {
-            return new IttCounter(0L);
+            return new IttCounter(0L, type);
         }
-        return new IttCounter(IttNatives.nativeCounterCreate(name, domainName, type.nativeValue()));
+        return new IttCounter(IttNatives.nativeCounterCreate(name, domainName, type.nativeValue()), type);
     }
 
     public static void setThreadName(String name) {

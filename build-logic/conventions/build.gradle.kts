@@ -2,6 +2,27 @@ plugins {
     `kotlin-dsl`
 }
 
+gradlePlugin {
+    plugins {
+        register("jgdtJavaLibrary") {
+            id = "jgdt.java-library"
+            implementationClass = "net.morphismmc.jgdt.buildlogic.JgdtJavaLibraryPlugin"
+        }
+        register("jgdtPublish") {
+            id = "jgdt.publish"
+            implementationClass = "net.morphismmc.jgdt.buildlogic.JgdtPublishPlugin"
+        }
+        register("jgdtSpotless") {
+            id = "jgdt.spotless"
+            implementationClass = "net.morphismmc.jgdt.buildlogic.JgdtSpotlessPlugin"
+        }
+        register("jgdtZigJni") {
+            id = "jgdt.zig-jni"
+            implementationClass = "net.morphismmc.jgdt.buildlogic.JgdtZigJniPlugin"
+        }
+    }
+}
+
 repositories {
     gradlePluginPortal()
     mavenCentral()

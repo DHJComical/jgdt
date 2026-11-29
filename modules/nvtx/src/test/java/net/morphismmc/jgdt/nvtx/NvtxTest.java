@@ -24,10 +24,19 @@ class NvtxTest {
         Nvtx.nameCategory(1, "Render");
         Nvtx.mark("Frame Start", NvtxColors.CYAN, 1);
 
+        // Without an attached NVTX collector, push returns NVTX_NO_PUSH_POP_TRACKING
+        // (-2) and maintains no stack — probe once so isActive() assertions track
+        // the environment rather than assuming a collector is present.
+        int probe = Nvtx.pushRange("jgdt-probe");
+        boolean tracking = probe >= 0;
+        if (tracking) {
+            Nvtx.popRange();
+        }
+
         try (NvtxRange outer = Nvtx.range("OuterPass", NvtxColors.GREEN)) {
-            assertTrue(outer.isActive());
+            assertEquals(tracking, outer.isActive());
             try (NvtxRange inner = Nvtx.range("InnerPass", NvtxColors.rgb(255, 128, 0), 1)) {
-                assertTrue(inner.isActive());
+                assertEquals(tracking, inner.isActive());
             }
         }
 
@@ -48,8 +57,13 @@ class NvtxTest {
             domain.nameCategory(2, "Physics");
 
             NvtxStringHandle handle = domain.registerString("StepSimulation");
+            int probe = domain.pushRange("jgdt-probe");
+            boolean tracking = probe >= 0;
+            if (tracking) {
+                domain.popRange();
+            }
             try (NvtxRange range = domain.range(handle, NvtxColors.BLUE, 2)) {
-                assertEquals(domain.isAvailable(), range.isActive());
+                assertEquals(tracking && domain.isAvailable(), range.isActive());
                 domain.mark(handle, NvtxColors.YELLOW, 2);
             }
 
