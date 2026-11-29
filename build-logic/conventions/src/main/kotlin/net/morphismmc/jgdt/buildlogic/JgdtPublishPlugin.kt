@@ -1,5 +1,6 @@
 package net.morphismmc.jgdt.buildlogic
 
+import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.plugins.BasePluginExtension
@@ -16,6 +17,9 @@ class JgdtPublishPlugin : Plugin<Project> {
         project.afterEvaluate {
             val resolvedArtifactId = project.extensions.getByType(BasePluginExtension::class.java).archivesName.get()
             val projectDesc = project.description ?: "Java Graphics Debugging Toolkit module"
+            val mavenUrl = project.providers.gradleProperty("jgdt.mavenUrl")
+                .orElse(project.providers.environmentVariable("JGDT_MAVEN_URL"))
+                .orNull
 
             project.extensions.configure(PublishingExtension::class.java) {
                 publications {
@@ -25,7 +29,7 @@ class JgdtPublishPlugin : Plugin<Project> {
                         pom {
                             name.set(resolvedArtifactId)
                             description.set(projectDesc)
-                            url.set("https://github.com/MorphismMC/jgdt")
+                            url.set("https://github.com/morphismx/jgdt")
                             licenses {
                                 license {
                                     name.set("Apache License, Version 2.0")
@@ -39,17 +43,14 @@ class JgdtPublishPlugin : Plugin<Project> {
                                 }
                             }
                             scm {
-                                connection.set("scm:git:https://github.com/MorphismMC/jgdt.git")
-                                developerConnection.set("scm:git:ssh://git@github.com/MorphismMC/jgdt.git")
-                                url.set("https://github.com/MorphismMC/jgdt.git")
+                                connection.set("scm:git:https://github.com/morphismx/jgdt.git")
+                                developerConnection.set("scm:git:ssh://git@github.com/morphismx/jgdt.git")
+                                url.set("https://github.com/morphismx/jgdt.git")
                             }
                         }
                     }
                 }
 
-                val mavenUrl = project.providers.gradleProperty("jgdt.mavenUrl")
-                    .orElse(project.providers.environmentVariable("JGDT_MAVEN_URL"))
-                    .orNull
                 if (!mavenUrl.isNullOrBlank()) {
                     repositories {
                         maven {
@@ -91,6 +92,21 @@ class JgdtPublishPlugin : Plugin<Project> {
                         project.extensions.getByType(PublishingExtension::class.java)
                             .publications.getByName("mavenJava")
                     )
+                }
+            }
+
+            // Remote publishing without a signing key would silently ship
+            // unsigned artifacts — fail the publish task instead.
+            if (!mavenUrl.isNullOrBlank() && signingKey.isNullOrBlank()) {
+                project.tasks.named("publish") {
+                    doFirst {
+                        throw GradleException(
+                            "[jgdt] ${project.path} remote repository is configured (jgdt.mavenUrl / " +
+                                "JGDT_MAVEN_URL) but no signing key was found. Set signingInMemoryKey / " +
+                                "signing.keyId or ORG_GRADLE_PROJECT_signingInMemoryKey — artifacts must " +
+                                "not be published unsigned."
+                        )
+                    }
                 }
             }
         }

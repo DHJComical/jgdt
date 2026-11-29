@@ -7,10 +7,12 @@ import net.morphismmc.jgdt.buildlogic.tasks.FetchNativeDepsTask
 import net.morphismmc.jgdt.buildlogic.tasks.GenerateBindingsTask
 import net.morphismmc.jgdt.buildlogic.tasks.GenerateNativeLoaderTask
 import net.morphismmc.jgdt.buildlogic.tasks.ZigCompileTask
+import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.provider.Provider
+import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.publish.PublishingExtension
 import org.gradle.api.publish.maven.MavenPublication
 import org.gradle.api.tasks.SourceSetContainer
@@ -111,7 +113,7 @@ class JgdtZigJniPlugin : Plugin<Project> {
         }
 
         val compileJavaTask = project.tasks.named("compileJava", JavaCompile::class.java)
-        val javaHome = System.getProperty("java.home")
+        val javaHome = project.providers.systemProperty("java.home").get()
         val jdkInclude = File(javaHome, "include").let { direct ->
             if (direct.isDirectory) direct else File(File(javaHome).parentFile, "include")
         }
@@ -224,11 +226,23 @@ class JgdtZigJniPlugin : Plugin<Project> {
 
         if (!allTargets) {
             project.pluginManager.withPlugin("maven-publish") {
-                val warning = "[jgdt] ${project.path} is being published without -Pjgdt.allTargets=true: " +
-                    "artifacts will embed only the host native. For full releases use -Pjgdt.allTargets=true."
-                listOf("publish", "publishToMavenLocal").forEach { publishTask ->
-                    project.tasks.named(publishTask) {
-                        doFirst { logger.warn(warning) }
+                val message = "[jgdt] ${project.path} is being published without -Pjgdt.allTargets=true: " +
+                    "artifacts will embed only the host native."
+                val allowPartial = project.providers.gradleProperty("jgdt.allowPartialPublish")
+                    .map { it.toBoolean() }
+                    .orElse(false)
+                    .get()
+                project.tasks.named("publishToMavenLocal") {
+                    doFirst { logger.warn("$message For full releases use -Pjgdt.allTargets=true.") }
+                }
+                if (!allowPartial) {
+                    project.tasks.named("publish") {
+                        doFirst {
+                            throw GradleException(
+                                "$message Refusing remote publish. Use -Pjgdt.allTargets=true " +
+                                    "or -Pjgdt.allowPartialPublish=true to publish anyway."
+                            )
+                        }
                     }
                 }
             }
@@ -239,6 +253,9 @@ class JgdtZigJniPlugin : Plugin<Project> {
                 project.tasks.named("processResources", ProcessResources::class.java) {
                     for (compileTask in compileTasks) {
                         from(compileTask.flatMap { it.outputRootDir })
+                    }
+                    filesMatching("META-INF/licenses/**") {
+                        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
                     }
                 }
             }

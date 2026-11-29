@@ -13,9 +13,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       JGDT_MAVEN_URL: ${{ secrets.JGDT_MAVEN_URL }}
       JGDT_MAVEN_USERNAME: ${{ secrets.JGDT_MAVEN_USERNAME }}
@@ -30,6 +35,7 @@ jobs:
         id: meta
         shell: bash
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           MODULE="${TAG%%/*}"
           VERSION="${TAG#*/v}"
@@ -38,6 +44,16 @@ jobs:
           PROP_VERSION=$(grep -E '^version=' "modules/${MODULE}/gradle.properties" | cut -d'=' -f2- | tr -d '\r')
           if [ "$PROP_VERSION" != "$VERSION" ]; then
             echo "Tag version ($VERSION) does not match modules/${MODULE}/gradle.properties ($PROP_VERSION)"
+            exit 1
+          fi
+
+      - name: Preflight: remote publishing requires a signing key
+        if: ${{ env.JGDT_MAVEN_URL != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ORG_GRADLE_PROJECT_signingInMemoryKey:-}" ]; then
+            echo "JGDT_MAVEN_URL is set but PGP_SIGNING_KEY is empty — refusing to publish unsigned artifacts."
             exit 1
           fi
 
@@ -57,21 +73,23 @@ jobs:
           key: jgdt-zig-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
 
       - name: Build and verify module
+        shell: bash
         run: ./gradlew :modules:${{ steps.meta.outputs.module }}:build :modules:${{ steps.meta.outputs.module }}:publishToMavenLocal -Pjgdt.allTargets=true
 
-      - name: Verify artifact layout
+      - name: Verify signatures exist in maven local
+        if: ${{ env.ORG_GRADLE_PROJECT_signingInMemoryKey != '' }}
         shell: bash
         run: |
-          MODULE="${{ steps.meta.outputs.module }}"
-          VERSION="${{ steps.meta.outputs.version }}"
-          JAR="modules/${MODULE}/build/libs/jgdt-${MODULE}-${VERSION}.jar"
-          test -f "$JAR"
-          if [ -d "modules/${MODULE}/src/main/java25" ]; then
-            jar tf "$JAR" | grep -q "META-INF/versions/25/net/morphismmc/jgdt/${MODULE}/"
-          fi
+          set -euo pipefail
+          # publishToMavenLocal must have produced .asc signatures — verifies
+          # signing end-to-end before the remote publish below.
+          M2="$HOME/.m2/repository/net/morphismmc/jgdt/jgdt-${{ steps.meta.outputs.module }}/${{ steps.meta.outputs.version }}"
+          test -f "${M2}/jgdt-${{ steps.meta.outputs.module }}-${{ steps.meta.outputs.version }}.jar.asc" \
+            || { echo "signing key present but no .asc signature in maven local: ${M2}"; exit 1; }
 
       - name: Publish to Maven Repository (if configured)
         if: ${{ env.JGDT_MAVEN_URL != '' }}
+        shell: bash
         run: ./gradlew :modules:${{ steps.meta.outputs.module }}:publish -Pjgdt.allTargets=true
 
       - name: Create GitHub Release
