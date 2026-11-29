@@ -16,13 +16,20 @@ class ProfilerTest {
         List<ProfilerBackend> active = Profiler.getActiveBackends();
         assertFalse(active.isEmpty(), "Expected at least Tracy/NVTX/ITT/JFR backends in test classpath");
 
-        boolean hasJfrClass = false;
-        try {
-            Class<?> frClass = Class.forName("jdk.jfr.FlightRecorder");
-            hasJfrClass = Boolean.TRUE.equals(frClass.getMethod("isAvailable").invoke(null));
-        } catch (Throwable ignored) {
+        // jdk.jfr alone is not enough: the jfr backend activates only on the
+        // META-INF/versions/11 tier (jdk.jfr is also present on OpenJDK 8u262+).
+        String spec = System.getProperty("java.specification.version", "8");
+        int javaFeature = spec.startsWith("1.") ? 8 : Integer.parseInt(spec);
+        boolean expectJfrBackend = false;
+        if (javaFeature >= 11) {
+            try {
+                Class<?> frClass = Class.forName("jdk.jfr.FlightRecorder");
+                expectJfrBackend =
+                        Boolean.TRUE.equals(frClass.getMethod("isAvailable").invoke(null));
+            } catch (Throwable ignored) {
+            }
         }
-        if (hasJfrClass) {
+        if (expectJfrBackend) {
             boolean foundJfr = false;
             for (ProfilerBackend b : active) {
                 if ("jfr".equals(b.getName())) {

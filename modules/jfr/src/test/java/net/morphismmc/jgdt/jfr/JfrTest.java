@@ -34,8 +34,7 @@ class JfrTest {
     @Test
     void idleFastPathSkipsAllocationWhenNotRecording() {
         Jfr jfr = Jfr.get();
-        boolean hasJdkJfr = isJdkJfrAvailable();
-        assertEquals(hasJdkJfr, jfr.isAvailable());
+        assertEquals(isActiveJfrExpected(), jfr.isAvailable());
         assertFalse(jfr.isRecording());
 
         try (JfrZoneScope scope = jfr.zone("IdleZone", 0xFF123456)) {
@@ -50,7 +49,7 @@ class JfrTest {
 
     @Test
     void recordsAndReadsBackAllFiveEventTypesOnJava11Plus(@TempDir Path tempDir) throws Exception {
-        if (!isJdkJfrAvailable()) {
+        if (!isActiveJfrExpected()) {
             return;
         }
 
@@ -150,6 +149,14 @@ class JfrTest {
         assertEquals(Long.valueOf(42L), longPlots.get("DrawCalls"));
         assertEquals(Long.valueOf(77L), longPlots.get("BackendLong"));
         assertEquals(2, frameCount);
+    }
+
+    private static boolean isActiveJfrExpected() {
+        // The active implementation ships only in the META-INF/versions/11 tier;
+        // jdk.jfr classes backported to OpenJDK 8u262+ still resolve to NoOpJfr.
+        String spec = System.getProperty("java.specification.version", "8");
+        int javaFeature = spec.startsWith("1.") ? 8 : Integer.parseInt(spec);
+        return javaFeature >= 11 && isJdkJfrAvailable();
     }
 
     private static boolean isJdkJfrAvailable() {
