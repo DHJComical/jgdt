@@ -63,8 +63,11 @@ class TracyTest {
             Tracy.message(sev, "Log " + sev.name(), 0x88CCFF);
         }
 
-        try (ZoneScope zone = Tracy.zone("OuterZone", 0xFF8800)) {
-            zone.text("details").name("DynamicName").color(0x00FF88).value(123L);
+        try (ZoneScope zone = Tracy.zone("OuterZone \uD83D\uDE80", 0xFF8800)) {
+            zone.text("details \u4E2D\u6587 \uD83C\uDF89")
+                    .name("DynamicName \uD83D\uDD25")
+                    .color(0x00FF88)
+                    .value(123L);
         }
 
         try (TracyLock lock = Tracy.createLock("RenderQueueLock")) {
@@ -142,5 +145,16 @@ class TracyTest {
             assertFalse(scope.isActive());
             scope.text("ignored").color(0).value(1L);
         }
+
+        long[] staleCtx = new long[] {0x1_0000_0001L, 42L};
+        TracyNatives.nativeZoneBegin(0L, true, staleCtx);
+        assertArrayEquals(new long[] {0L, 0L}, staleCtx);
+
+        // Native boundary must safely ignore undersized or non-multiple-of-4 frame images.
+        ByteBuffer tinyBuf = ByteBuffer.allocateDirect(16);
+        TracyNatives.nativeFrameImageBuffer(tinyBuf, 8, 8, 0, false);
+        TracyNatives.nativeFrameImageBuffer(tinyBuf, 6, 6, 0, false);
+        TracyNatives.nativeFrameImageBytes(new byte[16], 8, 8, 0, false);
+        TracyNatives.nativeFrameImageBytes(new byte[36], 6, 6, 0, false);
     }
 }

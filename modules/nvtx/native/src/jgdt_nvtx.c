@@ -63,19 +63,6 @@ static void fill_attrib_registered(
     }
 }
 
-#if defined(_WIN32)
-static wchar_t *utf8_to_wide(const char *utf8) {
-    int len = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
-    if (len <= 0) {
-        return NULL;
-    }
-    wchar_t *wide = (wchar_t *)malloc((size_t)len * sizeof(wchar_t));
-    if (wide != NULL) {
-        MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, len);
-    }
-    return wide;
-}
-#endif
 
 JGDT_EXPORT int32_t jgdt_nvtx_range_pop(void) {
     return (int32_t)nvtxRangePop();
@@ -244,27 +231,13 @@ JGDT_EXPORT void jgdt_nvtx_domain_name_category_utf8(uint64_t domainHandle, int3
     }
 }
 
-JGDT_EXPORT void jgdt_nvtx_set_injection_path_utf8(const char *path) {
+JGDT_EXPORT void jgdt_nvtx_set_injection_path(const jgdt_os_char_t *path) {
     if (path == NULL) {
         return;
     }
 #if defined(_WIN32)
-    wchar_t *wpath = utf8_to_wide(path);
-    if (wpath != NULL) {
-        SetEnvironmentVariableW(L"NVTX_INJECTION64_PATH", wpath);
-        free(wpath);
-    }
+    SetEnvironmentVariableW(L"NVTX_INJECTION64_PATH", (const wchar_t *)path);
 #else
     setenv("NVTX_INJECTION64_PATH", path, 1);
-#endif
-}
-
-JGDT_EXPORT void jgdt_nvtx_set_injection_path_utf16(const uint16_t *path) {
-#if defined(_WIN32)
-    if (path != NULL) {
-        SetEnvironmentVariableW(L"NVTX_INJECTION64_PATH", (const wchar_t *)path);
-    }
-#else
-    (void)path;
 #endif
 }

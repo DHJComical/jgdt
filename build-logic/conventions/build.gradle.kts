@@ -31,4 +31,11 @@ repositories {
 dependencies {
     implementation(libs.spotless.gradle.plugin)
     implementation(libs.openjavaformat.gradle.plugin)
+
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }

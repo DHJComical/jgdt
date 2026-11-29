@@ -1,9 +1,9 @@
 package net.morphismmc.jgdt.buildlogic
 
-import net.morphismmc.jgdt.buildlogic.bindings.JgdtBindingsSpec
+import net.morphismmc.jgdt.buildlogic.bindings.BindingsModel
+import net.morphismmc.jgdt.buildlogic.bindings.specs.BindingSpecs
 import net.morphismmc.jgdt.buildlogic.model.NativeTarget
 import net.morphismmc.jgdt.buildlogic.model.PackagingMode
-import org.gradle.api.Action
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 
@@ -16,17 +16,12 @@ abstract class JgdtNativeExtension {
     abstract val packagingMode: Property<PackagingMode>
 
     /**
-     * Declarative binding surface: when at least one function is declared,
-     * `generateBindings` emits the Java 8 *Natives class, the Java 25 FFM
-     * *Natives class, and jgdt_<mod>_jni.c from this single definition.
+     * Declarative binding model; defaults via convention to `BindingSpecs.forModule(zigModule)`.
      */
-    val bindings = JgdtBindingsSpec()
-
-    fun bindings(action: Action<in JgdtBindingsSpec>) {
-        action.execute(bindings)
-    }
+    abstract val bindingsSpec: Property<BindingsModel>
 
     init {
         packagingMode.convention(PackagingMode.EMBEDDED)
+        bindingsSpec.convention(zigModule.map(BindingSpecs::forModule))
     }
 }

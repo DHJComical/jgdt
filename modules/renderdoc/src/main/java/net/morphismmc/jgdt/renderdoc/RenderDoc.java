@@ -68,13 +68,13 @@ public interface RenderDoc {
             candidate = System.getenv(RENDERDOC_PATH_ENV);
         }
         if (candidate != null && !candidate.trim().isEmpty()) {
-            long handle = RenderDocNatives.nativeLoad(candidate.trim());
+            long handle = RenderDocNatives.nativeLoadPath(candidate.trim());
             if (handle != 0L) {
                 return new ActiveRenderDoc(handle);
             }
         }
 
-        long handle = RenderDocNatives.nativeLoad(null);
+        long handle = RenderDocNatives.nativeLoadDefault();
         return handle != 0L ? new ActiveRenderDoc(handle) : NoOpRenderDoc.INSTANCE;
     }
 
@@ -89,7 +89,8 @@ public interface RenderDoc {
         if (!RenderDocNatives.ensureLoaded()) {
             return NoOpRenderDoc.INSTANCE;
         }
-        long handle = RenderDocNatives.nativeLoad(libraryOrDir.toAbsolutePath().toString());
+        long handle =
+                RenderDocNatives.nativeLoadPath(libraryOrDir.toAbsolutePath().toString());
         return handle != 0L ? new ActiveRenderDoc(handle) : NoOpRenderDoc.INSTANCE;
     }
 

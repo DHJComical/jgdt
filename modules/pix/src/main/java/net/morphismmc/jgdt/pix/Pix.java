@@ -42,12 +42,12 @@ public interface Pix {
             candidate = System.getenv(PIX_PATH_ENV);
         }
         if (candidate != null && !candidate.trim().isEmpty()) {
-            long handle = PixNatives.nativeLoad(candidate.trim());
+            long handle = PixNatives.nativeLoadPath(candidate.trim());
             if (handle != 0L) {
                 return new ActivePix(handle);
             }
         }
-        long handle = PixNatives.nativeLoad(null);
+        long handle = PixNatives.nativeLoadDefault();
         return handle != 0L ? new ActivePix(handle) : NoOpPix.INSTANCE;
     }
 
@@ -56,7 +56,7 @@ public interface Pix {
         if (!PixNatives.ensureLoaded()) {
             return NoOpPix.INSTANCE;
         }
-        long handle = PixNatives.nativeLoad(libraryOrDir.toAbsolutePath().toString());
+        long handle = PixNatives.nativeLoadPath(libraryOrDir.toAbsolutePath().toString());
         return handle != 0L ? new ActivePix(handle) : NoOpPix.INSTANCE;
     }
 
@@ -109,7 +109,7 @@ public interface Pix {
     void endEvent();
 
     default PixEventScope event(long color, String name) {
-        if (!isAvailable()) {
+        if (name == null || !isAvailable()) {
             return PixEventScope.NO_OP;
         }
         beginEvent(color, name);

@@ -4,295 +4,384 @@ import java.io.Serializable
 
 /**
  * Declarative single-source-of-truth model for one native binding surface.
- * A module declares functions once (Kotlin DSL in build.gradle.kts) and
- * GenerateBindingsTask emits the three artifacts that must never diverge:
- * the Java 8 `*Natives` class, the Java 25 FFM `*Natives` class, and the
- * thin `jgdt_<mod>_jni.c` JNI forwarding shell.
+ *
+ * A typed Kotlin spec in `specs/` defines the 1:1 transport boundary once, and
+ * `GenerateBindingsTask` emits all four artifacts that must never diverge:
+ *  - Plain-C ABI header `jgdt_<mod>.h`
+ *  - Thin JNI forwarding shell `jgdt_<mod>_jni.c`
+ *  - Java 8 `*Natives.java`
+ *  - Java 25 Panama FFM `*Natives.java`
  */
 
-enum class BindType(
-    val javaType: String,
-    val jniType: String,
-    /** Cast applied when forwarding the value into the plain-C core ABI. */
-    val cCast: String,
-    /** FFM carrier layout used in FunctionDescriptor. */
-    val ffmLayout: String,
-) {
-    HANDLE("long", "jlong", "uint64_t", "ValueLayout.JAVA_LONG"),
-    I32("int", "jint", "int32_t", "ValueLayout.JAVA_INT"),
-    BOOL("boolean", "jboolean", "int32_t", "ValueLayout.JAVA_INT"),
-    I64("long", "jlong", "int64_t", "ValueLayout.JAVA_LONG"),
-    U64("long", "jlong", "uint64_t", "ValueLayout.JAVA_LONG"),
-    F32("float", "jfloat", "float", "ValueLayout.JAVA_FLOAT"),
-    F64("double", "jdouble", "double", "ValueLayout.JAVA_DOUBLE"),
-    /** Java byte widened to int32 at the C ABI boundary (core takes int32_t). */
-    U8("byte", "jbyte", "int32_t", "ValueLayout.JAVA_INT"),
-    /** Java short widened to int32 at the C ABI boundary (core takes int32_t). */
-    I16("short", "jshort", "int32_t", "ValueLayout.JAVA_INT"),
-    /** jstring -> GetStringUTFChars -> const char* (modified UTF-8). */
-    UTF8("String", "jstring", "const char *", "ValueLayout.ADDRESS"),
-    /** jstring -> GetStringChars -> const uint16_t* (zero-conversion jchar passthrough). */
-    UTF16("String", "jstring", "const uint16_t *", "ValueLayout.ADDRESS"),
-    /** Signature-only carriers; marshalling comes from BindingParamModel.marshal. */
-    DIRECT_BUF("ByteBuffer", "jobject", "uint64_t", "ValueLayout.ADDRESS"),
-    I32_ARR("int[]", "jintArray", "int32_t *", "ValueLayout.ADDRESS"),
-    F32_ARR("float[]", "jfloatArray", "float *", "ValueLayout.ADDRESS"),
-    U64_ARR("long[]", "jlongArray", "uint64_t *", "ValueLayout.ADDRESS"),
-    U8_ARR("byte[]", "jbyteArray", "uint8_t *", "ValueLayout.ADDRESS"),
-    ;
+enum class CallMode {
+    /** Standard downcall; allows blocking, I/O, or large arena allocations. */
+    STANDARD,
 
-    val isString: Boolean get() = this == UTF8 || this == UTF16
-    val isScalar: Boolean get() = !isString
+    /** Non-blocking leaf call with scalar arguments only (`Linker.Option.critical(false)`). */
+    CRITICAL,
 
-    /** JNI element type for *_ARR carriers (jint/jfloat/jlong/jbyte). */
-    val arrElemJni: String
-        get() = when (this) {
-            I32_ARR -> "jint"; F32_ARR -> "jfloat"; U64_ARR -> "jlong"; U8_ARR -> "jbyte"
-            else -> error("$this is not an array type")
-        }
-
-    /** C element type for *_ARR carriers (int32_t/float/uint64_t/uint8_t). */
-    val arrElemC: String
-        get() = when (this) {
-            I32_ARR -> "int32_t"; F32_ARR -> "float"; U64_ARR -> "uint64_t"; U8_ARR -> "uint8_t"
-            else -> error("$this is not an array type")
-        }
-
-    /** GetXxxArrayRegion/SetXxxArrayRegion suffix (Int/Float/Long/Byte). */
-    val arrRegion: String
-        get() = when (this) {
-            I32_ARR -> "Int"; F32_ARR -> "Float"; U64_ARR -> "Long"; U8_ARR -> "Byte"
-            else -> error("$this is not an array type")
-        }
-
-    /** FFM element layout for *_ARR carriers (JAVA_INT/JAVA_FLOAT/JAVA_LONG/JAVA_BYTE). */
-    val arrFfmLayout: String
-        get() = when (this) {
-            I32_ARR -> "ValueLayout.JAVA_INT"; F32_ARR -> "ValueLayout.JAVA_FLOAT"
-            U64_ARR -> "ValueLayout.JAVA_LONG"; U8_ARR -> "ValueLayout.JAVA_BYTE"
-            else -> error("$this is not an array type")
-        }
-
-    /** Element size in bytes for *_ARR carriers. */
-    val arrElemSize: Int
-        get() = when (this) {
-            I32_ARR, F32_ARR -> 4; U64_ARR -> 8; U8_ARR -> 1
-            else -> error("$this is not an array type")
-        }
+    /** Non-blocking leaf call permitting direct Java heap array access (`Linker.Option.critical(true)`). */
+    CRITICAL_HEAP,
 }
 
-enum class BindReturn(
-    val javaType: String,
-    val jniType: String,
+enum class StringEncoding {
+    UTF8,
+    UTF16,
+    OS_PATH,
+}
+
+enum class ArrayElem(
+    val javaArrType: String,
+    val jniArrType: String,
+    val jniElemType: String,
+    val cElemType: String,
+    val jniRegion: String,
+    val ffmElemLayout: String,
+    val byteSize: Int,
+) {
+    U8("byte[]", "jbyteArray", "jbyte", "uint8_t", "Byte", "ValueLayout.JAVA_BYTE", 1),
+    I32("int[]", "jintArray", "jint", "int32_t", "Int", "ValueLayout.JAVA_INT", 4),
+    F32("float[]", "jfloatArray", "jfloat", "float", "Float", "ValueLayout.JAVA_FLOAT", 4),
+    U64("long[]", "jlongArray", "jlong", "uint64_t", "Long", "ValueLayout.JAVA_LONG", 8),
+}
+
+sealed interface ParamType : Serializable {
+    val javaType: String
+    val jniType: String
+}
+
+enum class ScalarType(
+    override val javaType: String,
+    override val jniType: String,
     val cType: String,
-    /** FFM layout for FunctionDescriptor.of ("" = ofVoid). */
     val ffmLayout: String,
-) {
-    VOID("void", "void", "void", ""),
-    BOOL("boolean", "jboolean", "int32_t", "ValueLayout.JAVA_INT"),
-    I32("int", "jint", "int32_t", "ValueLayout.JAVA_INT"),
+) : ParamType {
     HANDLE("long", "jlong", "uint64_t", "ValueLayout.JAVA_LONG"),
+    BOOL("boolean", "jboolean", "int32_t", "ValueLayout.JAVA_INT"),
+    U8("byte", "jbyte", "int32_t", "ValueLayout.JAVA_INT"),
+    I16("short", "jshort", "int32_t", "ValueLayout.JAVA_INT"),
+    I32("int", "jint", "int32_t", "ValueLayout.JAVA_INT"),
+    U32("int", "jint", "uint32_t", "ValueLayout.JAVA_INT"),
     I64("long", "jlong", "int64_t", "ValueLayout.JAVA_LONG"),
     U64("long", "jlong", "uint64_t", "ValueLayout.JAVA_LONG"),
     F32("float", "jfloat", "float", "ValueLayout.JAVA_FLOAT"),
     F64("double", "jdouble", "double", "ValueLayout.JAVA_DOUBLE"),
-    /** const char* result -> jstring via NewStringUTF / reinterpret+getString. */
-    UTF8("String", "jstring", "const char *", "ValueLayout.ADDRESS"),
-    ;
+}
 
-    /** C expression suffix converting the core result to the JNI return type. */
-    val jniDefault: String
-        get() = when (this) {
-            VOID -> ""
-            BOOL -> "JNI_FALSE"
-            UTF8 -> "NULL"
-            else -> "0"
+data class StringParam(
+    val encoding: StringEncoding,
+    val nullable: Boolean = false,
+) : ParamType {
+    override val javaType: String get() = "String"
+    override val jniType: String get() = "jstring"
+
+    val cType: String
+        get() = when (encoding) {
+            StringEncoding.UTF8 -> "const char *"
+            StringEncoding.UTF16 -> "const uint16_t *"
+            StringEncoding.OS_PATH -> "const jgdt_os_char_t *"
         }
 }
 
-/** What to do when an in-array/buffer fails its validity checks. */
-enum class OnInvalid {
-    /** Bail out of the function (plain return, or invalidReturn value). */
-    SKIP,
-    /** Still invoke the core, passing NULL pointer and 0 count. */
-    CALL_NULL,
+data class InSpan(
+    val elem: ArrayElem,
+    val countArg: Boolean = false,
+    val nullable: Boolean = false,
+    val stackMax: Int? = null,
+) : ParamType {
+    override val javaType: String get() = elem.javaArrType
+    override val jniType: String get() = elem.jniArrType
 }
 
-/**
- * Marshalling recipe for signature-carrier param types (*_ARR, DIRECT_BUF).
- * Expressions in [InArray.minLen], [InArray.guard], [InBuf.minCap],
- * [InBuf.guard] are written once and emitted verbatim into both the JNI C body
- * and the FFM Java body, so they must be valid in both languages
- * (e.g. "width <= 0 || height <= 0", "width * height * 4").
- */
-sealed interface ParamMarshal : Serializable
+data class OutSpan(
+    val elem: ArrayElem,
+    val fixedLen: Int,
+    val nullable: Boolean = false,
+) : ParamType {
+    override val javaType: String get() = elem.javaArrType
+    override val jniType: String get() = elem.jniArrType
+}
 
-/** out fixed-size array: stack buffer[N] -> call -> SetXxxArrayRegion copy-back. */
-data class OutArr(val len: Int) : ParamMarshal
+data class DirectBufferParam(
+    val nullable: Boolean = false,
+    val capacityArg: Boolean = false,
+) : ParamType {
+    override val javaType: String get() = "ByteBuffer"
+    override val jniType: String get() = "jobject"
+}
 
-/** in array made available to the core for the call duration. */
-data class InArr(
-    /** The C signature also takes an element-count argument right after the pointer. */
-    val countArg: Boolean = false,
-    /** Pointer passed as uint64_t (C) / .address() (FFM) instead of element-pointer/MemorySegment. */
-    val addressAsU64: Boolean = false,
-    /** Fixed upper bound: copy via GetXxxArrayRegion into a stack buffer[maxLen]. */
-    val maxLen: Int? = null,
-    /** Minimum element count expression (e.g. "1", "width * height * 4"). */
-    val minLen: String? = null,
-    val onInvalid: OnInvalid = OnInvalid.SKIP,
-    /** Extra guard expression appended to the invalid check (SKIP only). */
-    val guard: String? = null,
-    /** Literal returned on invalid input for non-void functions (e.g. "3"). */
-    val invalidReturn: String? = null,
-) : ParamMarshal
+sealed interface ReturnType : Serializable {
+    val javaType: String
+    val jniType: String
+    val cType: String
+    val ffmLayout: String
+    val javaDefault: String
+    val jniDefault: String
+}
 
-/** in direct ByteBuffer unwrapped to its raw address for the call. */
-data class InBuf(
-    /** Required capacity in bytes expression (e.g. "width * height * 4"). */
-    val minCap: String? = null,
-    /** Extra guard expression appended to the invalid check. */
-    val guard: String? = null,
-) : ParamMarshal
+enum class ScalarReturn(
+    override val javaType: String,
+    override val jniType: String,
+    override val cType: String,
+    override val ffmLayout: String,
+    override val javaDefault: String,
+    override val jniDefault: String,
+) : ReturnType {
+    VOID("void", "void", "void", "", "", ""),
+    BOOL("boolean", "jboolean", "int32_t", "ValueLayout.JAVA_INT", "false", "JNI_FALSE"),
+    I32("int", "jint", "int32_t", "ValueLayout.JAVA_INT", "0", "0"),
+    U32("int", "jint", "uint32_t", "ValueLayout.JAVA_INT", "0", "0"),
+    I64("long", "jlong", "int64_t", "ValueLayout.JAVA_LONG", "0L", "0"),
+    U64("long", "jlong", "uint64_t", "ValueLayout.JAVA_LONG", "0L", "0"),
+    HANDLE("long", "jlong", "uint64_t", "ValueLayout.JAVA_LONG", "0L", "0"),
+    F32("float", "jfloat", "float", "ValueLayout.JAVA_FLOAT", "0.0f", "0.0f"),
+    F64("double", "jdouble", "double", "ValueLayout.JAVA_DOUBLE", "0.0", "0.0"),
+}
 
-/** Serializable snapshot consumed as @Input by GenerateBindingsTask. */
+/** C string pointer whose lifetime is owned by the native library (never freed by caller). */
+data object BorrowedUtf8 : ReturnType {
+    override val javaType: String get() = "String"
+    override val jniType: String get() = "jstring"
+    override val cType: String get() = "const char *"
+    override val ffmLayout: String get() = "ValueLayout.ADDRESS"
+    override val javaDefault: String get() = "null"
+    override val jniDefault: String get() = "NULL"
+}
+
+/** Heap-allocated C string pointer freed immediately after copying into a Java String. */
+data class OwnedUtf8(val freeSymbol: String) : ReturnType {
+    override val javaType: String get() = "String"
+    override val jniType: String get() = "jstring"
+    override val cType: String get() = "char *"
+    override val ffmLayout: String get() = "ValueLayout.ADDRESS"
+    override val javaDefault: String get() = "null"
+    override val jniDefault: String get() = "NULL"
+}
+
 data class BindingParamModel(
     val name: String,
-    val type: BindType,
-    val nullable: Boolean,
-    /** Windows-only override of [type] in the JNI shell (e.g. UTF8 -> UTF16 passthrough). */
-    val windowsType: BindType? = null,
-    /**
-     * C expression returned when the JVM string marshal fails (OOM) for a
-     * non-null jstring. Only meaningful on nullable string params.
-     */
-    val oomReturn: String? = null,
-    /** Marshalling recipe for signature-carrier types; null = signature-only. */
-    val marshal: ParamMarshal? = null,
+    val type: ParamType,
 ) : Serializable
 
 data class BindingFnModel(
     val name: String,
     val cSymbol: String,
-    /** Windows-only C symbol used in the JNI shell when a param declares windowsType. */
-    val cSymbolWindows: String? = null,
-    val returns: BindReturn,
-    val critical: Boolean,
+    val returns: ReturnType,
+    val callMode: CallMode,
     val params: List<BindingParamModel>,
-    /** Raw C statements replacing the generated JNI body (escape hatch for bespoke functions). */
-    val jniBody: String? = null,
-    /** Raw Java statements replacing the generated FFM method body. */
-    val ffmBody: String? = null,
-    /** C literal returned when a non-nullable jstring arg is NULL (default: the return type's zero). */
-    val nullCheckReturn: String? = null,
-    /** When true, forward to the core even if string marshalling failed (NULL utf). */
-    val callOnOom: Boolean = false,
-    /** Raw C argument expressions replacing the generated core-call args. */
-    val cArgs: List<String>? = null,
-    /** Raw Java argument expressions replacing the generated FFM invokeExact args. */
-    val ffmArgs: List<String>? = null,
-    /** FFM descriptor layouts when the C signature differs from the Java params. */
-    val ffmSig: List<BindType>? = null,
-    /** C return type for the FFM descriptor when it differs from the Java return. */
-    val ffmReturn: BindReturn? = null,
 ) : Serializable
 
 data class BindingsModel(
     val nativesClass: String,
-    /** System property checked once after successful load; empty/null disables the hook. */
     val postLoadProperty: String?,
-    /** Java method invoked with the trimmed property value; required when property is set. */
     val postLoadMethod: String?,
-    /** Raw C emitted between the includes and the generated functions (defines, helpers). */
-    val jniPrelude: String? = null,
-    /** Raw Java emitted inside the Java 8 class body (extra fields, helpers). */
-    val javaPrelude: String? = null,
-    /** Raw Java emitted inside the FFM class body (constants, private helpers). */
-    val ffmPrelude: String? = null,
     val functions: List<BindingFnModel>,
+    val headerDoc: String? = null,
 ) : Serializable
 
 /* ---------------- Kotlin DSL ---------------- */
 
-class JgdtBindingsSpec {
-    var nativesClass: String? = null
+private val IDENT_REGEX = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+
+fun bindingsSpec(nativesClass: String, block: JgdtBindingsSpec.() -> Unit): BindingsModel =
+    JgdtBindingsSpec(nativesClass).apply(block).toModel()
+
+class JgdtBindingsSpec(val nativesClass: String) {
     var postLoadProperty: String? = null
     var postLoadMethod: String? = null
-    var jniPrelude: String? = null
-    var javaPrelude: String? = null
-    var ffmPrelude: String? = null
+    var headerDoc: String? = null
     val functions = mutableListOf<BindingFnDsl>()
 
-    fun fn(name: String, block: BindingFnDsl.() -> Unit) {
-        functions += BindingFnDsl(name).apply(block)
+    fun fn(name: String, cSymbol: String, block: BindingFnDsl.() -> Unit = {}) {
+        functions += BindingFnDsl(name, cSymbol).apply(block)
     }
 
     internal fun toModel(): BindingsModel {
-        val cls = requireNotNull(nativesClass) {
-            "jgdtNative.bindings: nativesClass is required when functions are declared"
+        require(IDENT_REGEX.matches(nativesClass)) {
+            "Invalid nativesClass identifier '$nativesClass'"
+        }
+        require(functions.isNotEmpty()) {
+            "Bindings spec '$nativesClass' must declare at least one function"
         }
         require(postLoadProperty == null || postLoadMethod != null) {
-            "jgdtNative.bindings: postLoadMethod is required when postLoadProperty is set"
+            "Bindings spec '$nativesClass': postLoadMethod is required when postLoadProperty is set"
         }
+        require(postLoadProperty == null || !postLoadProperty.isNullOrBlank()) {
+            "Bindings spec '$nativesClass': postLoadProperty must not be blank"
+        }
+
+        val models = functions.map { it.toModel() }
+
+        val seenFnNames = HashSet<String>()
+        val seenCSymbols = HashMap<String, List<String>>()
+        for (fn in models) {
+            require(seenFnNames.add(fn.name)) {
+                "Bindings spec '$nativesClass': duplicate function name '${fn.name}'"
+            }
+            val sig = cSignatureKey(fn)
+            val prev = seenCSymbols.putIfAbsent(fn.cSymbol, sig)
+            require(prev == null || prev == sig) {
+                "Bindings spec '$nativesClass': conflicting C prototypes for symbol '${fn.cSymbol}'"
+            }
+        }
+
+        if (postLoadProperty != null) {
+            val hookFn = models.find { it.name == postLoadMethod }
+            require(hookFn != null) {
+                "Bindings spec '$nativesClass': postLoadMethod '$postLoadMethod' is not declared"
+            }
+            require(hookFn.params.size == 1 && hookFn.params[0].type is StringParam) {
+                "Bindings spec '$nativesClass': postLoadMethod '$postLoadMethod' must take exactly one String parameter"
+            }
+        }
+
+        val normalizedDoc = headerDoc?.trim()?.takeIf { it.isNotEmpty() }
+        require(normalizedDoc == null || !normalizedDoc.contains("*/")) {
+            "Bindings spec '$nativesClass': headerDoc must not contain '*/'"
+        }
+
         return BindingsModel(
-            nativesClass = cls,
+            nativesClass = nativesClass,
             postLoadProperty = postLoadProperty,
             postLoadMethod = postLoadMethod,
-            jniPrelude = jniPrelude,
-            javaPrelude = javaPrelude,
-            ffmPrelude = ffmPrelude,
-            functions = functions.map { it.toModel() },
+            functions = models,
+            headerDoc = normalizedDoc,
         )
+    }
+
+    private fun cSignatureKey(fn: BindingFnModel): List<String> = buildList {
+        add(fn.returns.cType)
+        for (p in fn.params) {
+            when (val t = p.type) {
+                is ScalarType -> add(t.cType)
+                is StringParam -> add(t.cType)
+                is InSpan -> {
+                    add("const ${t.elem.cElemType} *")
+                    if (t.countArg) add("int32_t")
+                }
+                is OutSpan -> add("${t.elem.cElemType} *")
+                is DirectBufferParam -> {
+                    add("const void *")
+                    if (t.capacityArg) add("int64_t")
+                }
+            }
+        }
     }
 }
 
-class BindingFnDsl(private val name: String) {
-    var c: String = ""
-    var cWindows: String? = null
-    var returns: BindReturn = BindReturn.VOID
-    var critical: Boolean = false
-    var jniBody: String? = null
-    var ffmBody: String? = null
-    var nullCheckReturn: String? = null
-    var callOnOom: Boolean = false
-    var cArgs: List<String>? = null
-    var ffmArgs: List<String>? = null
-    var ffmSig: List<BindType>? = null
-    var ffmReturn: BindReturn? = null
+class BindingFnDsl(
+    private val name: String,
+    private val cSymbol: String,
+) {
+    var returns: ReturnType = ScalarReturn.VOID
+    var callMode: CallMode = CallMode.STANDARD
     val params = mutableListOf<BindingParamModel>()
 
-    fun param(
-        name: String,
-        type: BindType,
-        nullable: Boolean = false,
-        windowsType: BindType? = null,
-        oomReturn: String? = null,
-        marshal: ParamMarshal? = null,
-    ) {
-        params += BindingParamModel(name, type, nullable, windowsType, oomReturn, marshal)
+    fun param(name: String, type: ParamType) {
+        params += BindingParamModel(name, type)
     }
 
+    fun scalar(name: String, type: ScalarType) = param(name, type)
+
+    fun utf8(name: String, nullable: Boolean = false) =
+        param(name, StringParam(StringEncoding.UTF8, nullable))
+
+    fun utf16(name: String, nullable: Boolean = false) =
+        param(name, StringParam(StringEncoding.UTF16, nullable))
+
+    fun osPath(name: String, nullable: Boolean = false) =
+        param(name, StringParam(StringEncoding.OS_PATH, nullable))
+
+    fun inSpan(
+        name: String,
+        elem: ArrayElem,
+        countArg: Boolean = false,
+        nullable: Boolean = false,
+        stackMax: Int? = null,
+    ) = param(name, InSpan(elem, countArg, nullable, stackMax))
+
+    fun outSpan(
+        name: String,
+        elem: ArrayElem,
+        fixedLen: Int,
+        nullable: Boolean = false,
+    ) = param(name, OutSpan(elem, fixedLen, nullable))
+
+    fun directBuffer(name: String, nullable: Boolean = false, capacityArg: Boolean = false) =
+        param(name, DirectBufferParam(nullable, capacityArg))
+
     internal fun toModel(): BindingFnModel {
-        require(c.isNotEmpty()) { "jgdtNative.bindings: fn '$name' is missing c symbol" }
-        val wantsWindows = params.any { it.windowsType != null }
-        require(!wantsWindows || cWindows != null) {
-            "jgdtNative.bindings: fn '$name' uses windowsType params but is missing cWindows"
+        require(IDENT_REGEX.matches(name)) {
+            "Invalid Java method identifier '$name'"
+        }
+        require(IDENT_REGEX.matches(cSymbol)) {
+            "Invalid C symbol identifier '$cSymbol' on fn '$name'"
+        }
+        val ret = returns
+        if (ret is OwnedUtf8) {
+            require(IDENT_REGEX.matches(ret.freeSymbol)) {
+                "Invalid freeSymbol identifier '${ret.freeSymbol}' on fn '$name'"
+            }
+        }
+        val seenParams = HashSet<String>()
+        for (p in params) {
+            require(IDENT_REGEX.matches(p.name)) {
+                "Invalid parameter identifier '${p.name}' on fn '$name'"
+            }
+            require(seenParams.add(p.name)) {
+                "Duplicate parameter name '${p.name}' on fn '$name'"
+            }
+            when (val t = p.type) {
+                is InSpan -> require(t.stackMax == null || t.stackMax > 0) {
+                    "InSpan parameter '${p.name}' on fn '$name' requires stackMax > 0"
+                }
+                is OutSpan -> require(t.fixedLen > 0) {
+                    "OutSpan parameter '${p.name}' on fn '$name' requires fixedLen > 0"
+                }
+                else -> Unit
+            }
+        }
+        if (ret == ScalarReturn.I32 || ret == ScalarReturn.U32) {
+            for (p in params) {
+                val hasSilentZeroGuard = when (val t = p.type) {
+                    is StringParam -> !t.nullable
+                    is InSpan -> !t.nullable || t.stackMax != null
+                    is OutSpan -> !t.nullable
+                    is DirectBufferParam -> true
+                    is ScalarType -> false
+                }
+                require(!hasSilentZeroGuard) {
+                    "fn '$name' returns $ret where default 0 can mean success (e.g. HRESULT/status); " +
+                        "parameter '${p.name}' must be nullable without a pre-call default-0 guard " +
+                        "so the C layer can return an explicit error code"
+                }
+            }
+        }
+        when (callMode) {
+            CallMode.STANDARD -> Unit
+            CallMode.CRITICAL -> {
+                require(ret is ScalarReturn) {
+                    "fn '$name' with CallMode.CRITICAL must return a ScalarReturn"
+                }
+                require(params.all { it.type is ScalarType }) {
+                    "fn '$name' with CallMode.CRITICAL may only use ScalarType parameters"
+                }
+            }
+            CallMode.CRITICAL_HEAP -> {
+                require(ret is ScalarReturn) {
+                    "fn '$name' with CallMode.CRITICAL_HEAP must return a ScalarReturn"
+                }
+                require(params.all { it.type is ScalarType || it.type is InSpan || it.type is OutSpan }) {
+                    "fn '$name' with CallMode.CRITICAL_HEAP may only use ScalarType, InSpan, or OutSpan parameters"
+                }
+            }
         }
         return BindingFnModel(
             name = name,
-            cSymbol = c,
-            cSymbolWindows = cWindows,
-            returns = returns,
-            critical = critical,
+            cSymbol = cSymbol,
+            returns = ret,
+            callMode = callMode,
             params = params.toList(),
-            jniBody = jniBody,
-            ffmBody = ffmBody,
-            nullCheckReturn = nullCheckReturn,
-            callOnOom = callOnOom,
-            cArgs = cArgs,
-            ffmArgs = ffmArgs,
-            ffmSig = ffmSig,
-            ffmReturn = ffmReturn,
         )
     }
 }

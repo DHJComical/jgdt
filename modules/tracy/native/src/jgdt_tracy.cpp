@@ -196,9 +196,14 @@ JGDT_EXPORT uint64_t jgdt_tracy_alloc_source_location_utf8(
 }
 
 JGDT_EXPORT void jgdt_tracy_zone_begin(uint64_t srcLocPtr, int32_t active, uint64_t* outCtx2) {
+    if (outCtx2 == nullptr) {
+        return;
+    }
     const ___tracy_source_location_data* srcloc =
         reinterpret_cast<const ___tracy_source_location_data*>(static_cast<uintptr_t>(srcLocPtr));
-    if (srcloc == nullptr || outCtx2 == nullptr) {
+    if (srcloc == nullptr) {
+        outCtx2[0] = 0ULL;
+        outCtx2[1] = 0ULL;
         return;
     }
     TracyCZoneCtx ctx = ___tracy_emit_zone_begin(srcloc, active != 0 ? 1 : 0);
@@ -271,9 +276,16 @@ JGDT_EXPORT void jgdt_tracy_frame_mark_end_ptr(uint64_t namePtr) {
     }
 }
 
+static bool valid_frame_image_dims(int32_t width, int32_t height, int32_t offset) {
+    return width > 0 && height > 0
+        && width <= 65535 && height <= 65535
+        && (width & 3) == 0 && (height & 3) == 0
+        && offset >= 0 && offset <= 255;
+}
+
 JGDT_EXPORT void jgdt_tracy_frame_image_ptr(
     uint64_t ptr, int32_t width, int32_t height, int32_t offset, int32_t flip) {
-    if (ptr == 0ULL || width <= 0 || height <= 0) {
+    if (ptr == 0ULL || !valid_frame_image_dims(width, height, offset)) {
         return;
     }
     ___tracy_emit_frame_image(
@@ -282,6 +294,40 @@ JGDT_EXPORT void jgdt_tracy_frame_image_ptr(
         static_cast<uint16_t>(height),
         static_cast<uint8_t>(offset),
         flip != 0 ? 1 : 0
+    );
+}
+
+JGDT_EXPORT void jgdt_tracy_frame_image_buf(
+    const void* directBuf, int64_t directBufCap, int32_t width, int32_t height, int32_t offset, int32_t flip) {
+    if (directBuf == nullptr || !valid_frame_image_dims(width, height, offset)) {
+        return;
+    }
+    if (directBufCap < static_cast<int64_t>(width) * static_cast<int64_t>(height) * 4LL) {
+        return;
+    }
+    jgdt_tracy_frame_image_ptr(
+        static_cast<uint64_t>(reinterpret_cast<uintptr_t>(directBuf)),
+        width,
+        height,
+        offset,
+        flip
+    );
+}
+
+JGDT_EXPORT void jgdt_tracy_frame_image_bytes(
+    const uint8_t* rgbaBytes, int32_t rgbaBytesCount, int32_t width, int32_t height, int32_t offset, int32_t flip) {
+    if (rgbaBytes == nullptr || !valid_frame_image_dims(width, height, offset)) {
+        return;
+    }
+    if (static_cast<int64_t>(rgbaBytesCount) < static_cast<int64_t>(width) * static_cast<int64_t>(height) * 4LL) {
+        return;
+    }
+    jgdt_tracy_frame_image_ptr(
+        static_cast<uint64_t>(reinterpret_cast<uintptr_t>(rgbaBytes)),
+        width,
+        height,
+        offset,
+        flip
     );
 }
 

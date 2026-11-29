@@ -113,4 +113,35 @@ class NativeLoaderTest {
             }
         }
     }
+
+    @Test
+    void symlinkJniPathOverrideIsAcceptedByResolveLibraryPath(@TempDir Path tempDir) throws Exception {
+        Path target = tempDir.resolve("real_lib.bin");
+        Files.write(target, "dummy-lib".getBytes(StandardCharsets.UTF_8));
+        Path link = tempDir.resolve("link_lib.bin");
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (UnsupportedOperationException | SecurityException | java.nio.file.FileSystemException e) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(
+                    false, "Symbolic links not supported in this environment: " + e.getMessage());
+            return;
+        }
+
+        String key = "jgdt.jni.path.jgdt_symlink_test";
+        String previous = System.getProperty(key);
+        try {
+            System.setProperty(key, link.toString());
+            NativeLoader.resetForTest("jgdt_symlink_test");
+            Path resolved = NativeLoader.resolveLibraryPath("jgdt_symlink_test");
+            assertNotNull(resolved, "Symlinked jgdt.jni.path override should resolve");
+            assertEquals(link.toAbsolutePath(), resolved);
+        } finally {
+            NativeLoader.resetForTest("jgdt_symlink_test");
+            if (previous == null) {
+                System.clearProperty(key);
+            } else {
+                System.setProperty(key, previous);
+            }
+        }
+    }
 }

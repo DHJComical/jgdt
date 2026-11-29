@@ -18,13 +18,13 @@ import javax.inject.Inject
 
 /**
  * Serializes the upstream dependency download for a single module:
- * `zig build --fetch=needed -Dmodule=<name>` fetches only the lazy package
- * that module needs. Compile tasks depend on this so parallel builds never
- * race on the same network fetch.
+ * `zig build --fetch=needed -Dmodule=<name> -Dfetch_only=true` fetches only the
+ * lazy package that module needs. Compile tasks depend on this so parallel
+ * builds never race on the same network fetch.
  *
  * With [fetchAll] enabled the task instead runs `zig build --fetch=all`,
  * pulling every lazy dependency declared in build.zig.zon (CI pre-warm /
- * offline preparation); [zigModule] and the JNI options are then unused.
+ * offline preparation).
  */
 abstract class FetchNativeDepsTask : DefaultTask() {
 
@@ -56,9 +56,6 @@ abstract class FetchNativeDepsTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val buildZonFile: RegularFileProperty
 
-    @get:Input
-    abstract val jdkIncludeDir: Property<String>
-
     @get:Internal
     abstract val zigGlobalCacheDir: DirectoryProperty
 
@@ -88,9 +85,7 @@ abstract class FetchNativeDepsTask : DefaultTask() {
         } else {
             args.add("--fetch=needed")
             args.add("-Dmodule=${zigModule.get()}")
-            args.add("-Djdk_include=${jdkIncludeDir.get()}")
-            args.add("-Djni_md=${jdkIncludeDir.get()}")
-            args.add("-Djni_headers=${jdkIncludeDir.get()}")
+            args.add("-Dfetch_only=true")
         }
 
         execOps.exec {

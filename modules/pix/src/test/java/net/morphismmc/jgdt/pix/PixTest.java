@@ -43,6 +43,12 @@ class PixTest {
             noOp.setMarker("NoOpMarker");
             noOp.reportCounter("DrawCalls", 12.0f);
         }
+        try (PixEventScope nullScope = noOp.event(Pix.rgb(255, 0, 0), null)) {
+            assertFalse(nullScope.isActive());
+        }
+        try (PixEventScope nullActiveScope = new ActivePix(1L).event(Pix.rgb(255, 0, 0), null)) {
+            assertFalse(nullActiveScope.isActive());
+        }
         assertEquals(0, noOp.getCaptureState());
         assertEquals(-1, noOp.beginCapture(Pix.CAPTURE_TIMING, "test.wpix"));
         assertEquals(-1, noOp.endCapture(false));

@@ -102,12 +102,12 @@ JGDT_EXPORT void jgdt_itt_counter_dec_delta(uint64_t counterHandle, uint64_t del
     }
 }
 
-JGDT_EXPORT void jgdt_itt_set_collector_path_utf8(const char *path) {
+JGDT_EXPORT void jgdt_itt_set_collector_path(const jgdt_os_char_t *path) {
     if (path == NULL) {
         return;
     }
 #if defined(_WIN32)
-    SetEnvironmentVariableA("INTEL_LIBITTNOTIFY64", path);
+    SetEnvironmentVariableW(L"INTEL_LIBITTNOTIFY64", (const wchar_t *)path);
 #else
     setenv("INTEL_LIBITTNOTIFY64", path, 1);
 #endif

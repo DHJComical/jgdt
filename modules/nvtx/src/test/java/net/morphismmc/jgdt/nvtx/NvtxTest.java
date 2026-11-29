@@ -20,9 +20,9 @@ class NvtxTest {
             assertTrue(Nvtx.isFfmActive(), "Panama FFM replacement should be active on Java " + javaFeature);
         }
 
-        Nvtx.nameCurrentThread("jgdt-nvtx-test-thread");
+        Nvtx.nameCurrentThread("jgdt-nvtx-test-thread \uD83E\uDDEA");
         Nvtx.nameCategory(1, "Render");
-        Nvtx.mark("Frame Start", NvtxColors.CYAN, 1);
+        Nvtx.mark("Frame Start \uD83D\uDE80", NvtxColors.CYAN, 1);
 
         // Without an attached NVTX collector, push returns NVTX_NO_PUSH_POP_TRACKING
         // (-2) and maintains no stack — probe once so isActive() assertions track

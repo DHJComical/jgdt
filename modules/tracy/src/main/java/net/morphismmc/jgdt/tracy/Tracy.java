@@ -22,6 +22,12 @@ public final class Tracy {
     private static final ConcurrentHashMap<SourceLocationKey, SourceLocation> SRCLOC_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Long> INTERNED_STRINGS = new ConcurrentHashMap<String, Long>();
     private static final AtomicInteger NEXT_GPU_CONTEXT_ID = new AtomicInteger(0);
+    private static final ThreadLocal<long[]> ZONE_CTX_SCRATCH = new ThreadLocal<long[]>() {
+        @Override
+        protected long[] initialValue() {
+            return new long[2];
+        }
+    };
 
     private Tracy() {}
 
@@ -102,7 +108,7 @@ public final class Tracy {
         if (!active || !location.isValid() || !TracyNatives.ensureLoaded()) {
             return ZoneScope.NO_OP;
         }
-        long[] out = TracyNatives.ZONE_CTX_SCRATCH.get();
+        long[] out = ZONE_CTX_SCRATCH.get();
         TracyNatives.nativeZoneBegin(location.nativePointer(), true, out);
         int id = (int) (out[0] >>> 32);
         boolean ctxActive = (out[0] & 1L) != 0L;
@@ -187,7 +193,7 @@ public final class Tracy {
         if (!rgbaDirectBuffer.isDirect()) {
             throw new IllegalArgumentException("rgbaDirectBuffer must be a direct ByteBuffer");
         }
-        if (rgbaDirectBuffer.capacity() < width * height * 4) {
+        if (rgbaDirectBuffer.capacity() < (long) width * (long) height * 4L) {
             throw new IllegalArgumentException("rgbaDirectBuffer capacity is smaller than width * height * 4");
         }
         if (TracyNatives.ensureLoaded()) {
@@ -198,7 +204,7 @@ public final class Tracy {
     public static void frameImage(byte[] rgbaBytes, int width, int height, int offset, boolean flip) {
         Objects.requireNonNull(rgbaBytes, "rgbaBytes");
         validateFrameImageDims(width, height);
-        if (rgbaBytes.length < width * height * 4) {
+        if (rgbaBytes.length < (long) width * (long) height * 4L) {
             throw new IllegalArgumentException("rgbaBytes length is smaller than width * height * 4");
         }
         if (TracyNatives.ensureLoaded()) {
@@ -346,9 +352,15 @@ public final class Tracy {
         if (!TracyNatives.ensureLoaded()) {
             return new TracyGpuContext((byte) 0, false);
         }
-        int id = NEXT_GPU_CONTEXT_ID.getAndIncrement();
-        if (id >= 255) {
-            return new TracyGpuContext((byte) 0, false);
+        int id;
+        while (true) {
+            id = NEXT_GPU_CONTEXT_ID.get();
+            if (id >= 255) {
+                return new TracyGpuContext((byte) 0, false);
+            }
+            if (NEXT_GPU_CONTEXT_ID.compareAndSet(id, id + 1)) {
+                break;
+            }
         }
         byte ctxId = (byte) id;
         TracyNatives.nativeGpuNewContext(gpuTime, period, ctxId, flags, type.nativeValue());

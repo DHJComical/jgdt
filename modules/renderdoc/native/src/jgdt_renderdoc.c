@@ -316,13 +316,13 @@ static int32_t call_object_annotation(
     uint32_t vectorWidth,
     const RENDERDOC_AnnotationValue *value
 ) {
+    if (key_utf == NULL) {
+        return 3;
+    }
     const JgdtRenderDocContext *ctx = as_ctx(handle);
     if (ctx == NULL || ctx->negotiated_version < eRENDERDOC_API_Version_1_7_0 ||
         ctx->api->SetObjectAnnotation == NULL) {
         return 2;
-    }
-    if (key_utf == NULL) {
-        return 3;
     }
     return (int32_t)ctx->api->SetObjectAnnotation(
         (RENDERDOC_DevicePointer)(uintptr_t)device,
@@ -343,13 +343,13 @@ static int32_t call_command_annotation(
     uint32_t vectorWidth,
     const RENDERDOC_AnnotationValue *value
 ) {
+    if (key_utf == NULL) {
+        return 3;
+    }
     const JgdtRenderDocContext *ctx = as_ctx(handle);
     if (ctx == NULL || ctx->negotiated_version < eRENDERDOC_API_Version_1_7_0 ||
         ctx->api->SetCommandAnnotation == NULL) {
         return 2;
-    }
-    if (key_utf == NULL) {
-        return 3;
     }
     return (int32_t)ctx->api->SetCommandAnnotation(
         (RENDERDOC_DevicePointer)(uintptr_t)device,
@@ -413,19 +413,6 @@ JGDT_EXPORT int32_t jgdt_renderdoc_discard_frame_capture(uint64_t handle, uint64
         ? 1 : 0;
 }
 
-#if defined(_WIN32)
-static wchar_t *utf8_to_wide(const char *utf8) {
-    int len = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, NULL, 0);
-    if (len <= 0) {
-        return NULL;
-    }
-    wchar_t *wide = (wchar_t *)malloc((size_t)len * sizeof(wchar_t));
-    if (wide != NULL) {
-        MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide, len);
-    }
-    return wide;
-}
-#endif
 
 JGDT_EXPORT uint64_t jgdt_renderdoc_attach(void) {
     if (g_ctx.api != NULL) {
@@ -440,21 +427,12 @@ JGDT_EXPORT uint64_t jgdt_renderdoc_attach(void) {
 #endif
 }
 
-JGDT_EXPORT uint64_t jgdt_renderdoc_load_utf8(const char *pathUtf8) {
+JGDT_EXPORT uint64_t jgdt_renderdoc_load_default(void) {
     uint64_t attached = jgdt_renderdoc_attach();
     if (attached != 0ULL) {
         return attached;
     }
 #if defined(_WIN32)
-    if (pathUtf8 != NULL && pathUtf8[0] != '\0') {
-        wchar_t *wpath = utf8_to_wide(pathUtf8);
-        if (wpath == NULL) {
-            return 0ULL;
-        }
-        uint64_t handle = try_win_load_dll_path(wpath);
-        free(wpath);
-        return handle;
-    }
     uint64_t handle = try_win_registry_default_icon();
     if (handle != 0) return handle;
     handle = try_win_registry_vulkan_implicit_layer();
@@ -463,9 +441,6 @@ JGDT_EXPORT uint64_t jgdt_renderdoc_load_utf8(const char *pathUtf8) {
     if (handle != 0) return handle;
     return try_win_default_paths();
 #else
-    if (pathUtf8 != NULL && pathUtf8[0] != '\0') {
-        return try_unix_load_path(pathUtf8);
-    }
     static const char *const kDefaultUnixPaths[] = {
         "librenderdoc.so",
         "/usr/lib/librenderdoc.so",
@@ -486,27 +461,18 @@ JGDT_EXPORT uint64_t jgdt_renderdoc_load_utf8(const char *pathUtf8) {
 #endif
 }
 
-JGDT_EXPORT uint64_t jgdt_renderdoc_load_utf16(const uint16_t *pathUtf16) {
-#if defined(_WIN32)
+JGDT_EXPORT uint64_t jgdt_renderdoc_load_path(const jgdt_os_char_t *explicitPath) {
     uint64_t attached = jgdt_renderdoc_attach();
     if (attached != 0ULL) {
         return attached;
     }
-    if (pathUtf16 != NULL) {
-        /* Explicit path is a single-shot attempt (empty string fails fast
-         * inside try_win_load_dll_path, matching the historical JNI path). */
-        return try_win_load_dll_path((const wchar_t *)pathUtf16);
+    if (explicitPath == NULL) {
+        return 0ULL;
     }
-    uint64_t handle = try_win_registry_default_icon();
-    if (handle != 0) return handle;
-    handle = try_win_registry_vulkan_implicit_layer();
-    if (handle != 0) return handle;
-    handle = try_win_registry_uninstall();
-    if (handle != 0) return handle;
-    return try_win_default_paths();
+#if defined(_WIN32)
+    return try_win_load_dll_path((const wchar_t *)explicitPath);
 #else
-    (void)pathUtf16;
-    return 0ULL;
+    return try_unix_load_path(explicitPath);
 #endif
 }
 
@@ -527,8 +493,14 @@ JGDT_EXPORT uint64_t jgdt_renderdoc_device_pointer_from_vk_instance(uint64_t vkI
 }
 
 JGDT_EXPORT void jgdt_renderdoc_get_api_version(uint64_t handle, int32_t *outVersion3) {
+    if (outVersion3 == NULL) {
+        return;
+    }
     const JgdtRenderDocContext *ctx = as_ctx(handle);
-    if (ctx == NULL || ctx->api->GetAPIVersion == NULL || outVersion3 == NULL) {
+    if (ctx == NULL || ctx->api->GetAPIVersion == NULL) {
+        outVersion3[0] = 0;
+        outVersion3[1] = 0;
+        outVersion3[2] = 0;
         return;
     }
     int major = 0, minor = 0, patch = 0;
@@ -647,19 +619,48 @@ JGDT_EXPORT int32_t jgdt_renderdoc_get_num_captures(uint64_t handle) {
     return (int32_t)ctx->api->GetNumCaptures();
 }
 
-JGDT_EXPORT int32_t jgdt_renderdoc_get_capture(
+JGDT_EXPORT char *jgdt_renderdoc_get_capture_alloc(
     uint64_t handle,
-    uint32_t index,
-    char *pathBuf,
-    uint32_t *pathLenInOut,
+    int32_t index,
     uint64_t *outTimestamp
 ) {
-    const JgdtRenderDocContext *ctx = as_ctx(handle);
-    if (ctx == NULL || ctx->api->GetCapture == NULL || pathLenInOut == NULL || outTimestamp == NULL) {
-        return 0;
+    if (outTimestamp != NULL) {
+        *outTimestamp = 0;
     }
-    uint32_t cap_ok = ctx->api->GetCapture(index, pathBuf, pathLenInOut, outTimestamp);
-    return cap_ok != 0 ? 1 : 0;
+    if (index < 0) {
+        return NULL;
+    }
+    const JgdtRenderDocContext *ctx = as_ctx(handle);
+    if (ctx == NULL || ctx->api->GetCapture == NULL) {
+        return NULL;
+    }
+    uint32_t path_len = 0;
+    uint64_t timestamp = 0;
+    if (ctx->api->GetCapture((uint32_t)index, NULL, &path_len, &timestamp) == 0) {
+        return NULL;
+    }
+    size_t cap = (size_t)path_len + 1u;
+    char *buf = (char *)malloc(cap);
+    if (buf == NULL) {
+        return NULL;
+    }
+    buf[0] = '\0';
+    uint32_t cap_ok = ctx->api->GetCapture((uint32_t)index, buf, &path_len, &timestamp);
+    if (cap_ok == 0) {
+        free(buf);
+        return NULL;
+    }
+    /* A second capture inserted concurrently could grow path_len past the
+     * initial allocation; clamp before writing the NUL terminator. */
+    buf[path_len < cap ? path_len : cap - 1u] = '\0';
+    if (outTimestamp != NULL) {
+        *outTimestamp = timestamp;
+    }
+    return buf;
+}
+
+JGDT_EXPORT void jgdt_renderdoc_free_string(char *ptr) {
+    free(ptr);
 }
 
 JGDT_EXPORT void jgdt_renderdoc_set_capture_file_comments(uint64_t handle, const char *filePath, const char *comments) {

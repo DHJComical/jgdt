@@ -5,6 +5,13 @@ import java.util.Optional;
 
 final class ActiveRenderDoc implements RenderDoc {
 
+    private static final int TYPE_EMPTY = 0;
+    private static final int TYPE_BOOL = 1;
+    private static final int TYPE_INT32 = 2;
+    private static final int TYPE_INT64 = 4;
+    private static final int TYPE_FLOAT = 6;
+    private static final int TYPE_DOUBLE = 7;
+
     private final long handle;
 
     ActiveRenderDoc(long handle) {
@@ -185,55 +192,82 @@ final class ActiveRenderDoc implements RenderDoc {
 
     @Override
     public AnnotationResult setObjectAnnotation(long devicePointer, long objectPtr, String key, String value) {
+        if (key == null || value == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
         return AnnotationResult.fromNativeCode(
                 RenderDocNatives.nativeSetObjectAnnotationString(handle, devicePointer, objectPtr, key, value));
     }
 
     @Override
     public AnnotationResult setObjectAnnotation(long devicePointer, long objectPtr, String key, boolean value) {
-        return AnnotationResult.fromNativeCode(
-                RenderDocNatives.nativeSetObjectAnnotationBool(handle, devicePointer, objectPtr, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetObjectAnnotationScalar(
+                handle, devicePointer, objectPtr, key, TYPE_BOOL, value ? 1L : 0L, 0.0));
     }
 
     @Override
     public AnnotationResult setObjectAnnotation(long devicePointer, long objectPtr, String key, int value) {
-        return AnnotationResult.fromNativeCode(
-                RenderDocNatives.nativeSetObjectAnnotationInt(handle, devicePointer, objectPtr, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetObjectAnnotationScalar(
+                handle, devicePointer, objectPtr, key, TYPE_INT32, value, 0.0));
     }
 
     @Override
     public AnnotationResult setObjectAnnotation(long devicePointer, long objectPtr, String key, long value) {
-        return AnnotationResult.fromNativeCode(
-                RenderDocNatives.nativeSetObjectAnnotationLong(handle, devicePointer, objectPtr, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetObjectAnnotationScalar(
+                handle, devicePointer, objectPtr, key, TYPE_INT64, value, 0.0));
     }
 
     @Override
     public AnnotationResult setObjectAnnotation(long devicePointer, long objectPtr, String key, float value) {
-        return AnnotationResult.fromNativeCode(
-                RenderDocNatives.nativeSetObjectAnnotationFloat(handle, devicePointer, objectPtr, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetObjectAnnotationScalar(
+                handle, devicePointer, objectPtr, key, TYPE_FLOAT, 0L, value));
     }
 
     @Override
     public AnnotationResult setObjectAnnotation(long devicePointer, long objectPtr, String key, double value) {
-        return AnnotationResult.fromNativeCode(
-                RenderDocNatives.nativeSetObjectAnnotationDouble(handle, devicePointer, objectPtr, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetObjectAnnotationScalar(
+                handle, devicePointer, objectPtr, key, TYPE_DOUBLE, 0L, value));
     }
 
     @Override
     public AnnotationResult clearObjectAnnotation(long devicePointer, long objectPtr, String key) {
-        return AnnotationResult.fromNativeCode(
-                RenderDocNatives.nativeClearObjectAnnotation(handle, devicePointer, objectPtr, key));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetObjectAnnotationScalar(
+                handle, devicePointer, objectPtr, key, TYPE_EMPTY, 0L, 0.0));
     }
 
     @Override
     public AnnotationResult setGLObjectAnnotation(
             long devicePointer, int glIdentifier, int glName, String key, String value) {
+        if (key == null || value == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
         return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetGLObjectAnnotationString(
                 handle, devicePointer, glIdentifier, glName, key, value));
     }
 
     @Override
     public AnnotationResult clearGLObjectAnnotation(long devicePointer, int glIdentifier, int glName, String key) {
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
         return AnnotationResult.fromNativeCode(
                 RenderDocNatives.nativeClearGLObjectAnnotation(handle, devicePointer, glIdentifier, glName, key));
     }
@@ -241,6 +275,9 @@ final class ActiveRenderDoc implements RenderDoc {
     @Override
     public AnnotationResult setCommandAnnotation(
             long devicePointer, long queueOrCommandBuffer, String key, String value) {
+        if (key == null || value == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
         return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationString(
                 handle, devicePointer, queueOrCommandBuffer, key, value));
     }
@@ -248,40 +285,58 @@ final class ActiveRenderDoc implements RenderDoc {
     @Override
     public AnnotationResult setCommandAnnotation(
             long devicePointer, long queueOrCommandBuffer, String key, boolean value) {
-        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationBool(
-                handle, devicePointer, queueOrCommandBuffer, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationScalar(
+                handle, devicePointer, queueOrCommandBuffer, key, TYPE_BOOL, value ? 1L : 0L, 0.0));
     }
 
     @Override
     public AnnotationResult setCommandAnnotation(long devicePointer, long queueOrCommandBuffer, String key, int value) {
-        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationInt(
-                handle, devicePointer, queueOrCommandBuffer, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationScalar(
+                handle, devicePointer, queueOrCommandBuffer, key, TYPE_INT32, value, 0.0));
     }
 
     @Override
     public AnnotationResult setCommandAnnotation(
             long devicePointer, long queueOrCommandBuffer, String key, long value) {
-        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationLong(
-                handle, devicePointer, queueOrCommandBuffer, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationScalar(
+                handle, devicePointer, queueOrCommandBuffer, key, TYPE_INT64, value, 0.0));
     }
 
     @Override
     public AnnotationResult setCommandAnnotation(
             long devicePointer, long queueOrCommandBuffer, String key, float value) {
-        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationFloat(
-                handle, devicePointer, queueOrCommandBuffer, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationScalar(
+                handle, devicePointer, queueOrCommandBuffer, key, TYPE_FLOAT, 0L, value));
     }
 
     @Override
     public AnnotationResult setCommandAnnotation(
             long devicePointer, long queueOrCommandBuffer, String key, double value) {
-        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationDouble(
-                handle, devicePointer, queueOrCommandBuffer, key, value));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationScalar(
+                handle, devicePointer, queueOrCommandBuffer, key, TYPE_DOUBLE, 0L, value));
     }
 
     @Override
     public AnnotationResult setCommandAnnotation(
             long devicePointer, long queueOrCommandBuffer, String key, float... vector) {
+        if (key == null || vector == null || vector.length < 1 || vector.length > 4) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
         return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationFloatVec(
                 handle, devicePointer, queueOrCommandBuffer, key, vector));
     }
@@ -289,13 +344,19 @@ final class ActiveRenderDoc implements RenderDoc {
     @Override
     public AnnotationResult setCommandAnnotation(
             long devicePointer, long queueOrCommandBuffer, String key, int... vector) {
+        if (key == null || vector == null || vector.length < 1 || vector.length > 4) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
         return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationIntVec(
                 handle, devicePointer, queueOrCommandBuffer, key, vector));
     }
 
     @Override
     public AnnotationResult clearCommandAnnotation(long devicePointer, long queueOrCommandBuffer, String key) {
-        return AnnotationResult.fromNativeCode(
-                RenderDocNatives.nativeClearCommandAnnotation(handle, devicePointer, queueOrCommandBuffer, key));
+        if (key == null) {
+            return AnnotationResult.INVALID_ARGUMENT;
+        }
+        return AnnotationResult.fromNativeCode(RenderDocNatives.nativeSetCommandAnnotationScalar(
+                handle, devicePointer, queueOrCommandBuffer, key, TYPE_EMPTY, 0L, 0.0));
     }
 }

@@ -368,9 +368,25 @@ JGDT_EXPORT uint64_t jgdt_pix_attach(void) {
 #endif
 }
 
-JGDT_EXPORT uint64_t jgdt_pix_load_utf16(const uint16_t *pathUtf16) {
+JGDT_EXPORT uint64_t jgdt_pix_load_default(void) {
 #if defined(_WIN32)
-    const wchar_t *wpath = (const wchar_t *)pathUtf16;
+    pix_probe_attached_modules();
+    if (g_pix.runtime_mod == NULL) {
+        HMODULE mod = LoadLibraryW(L"WinPixEventRuntime.dll");
+        if (mod == NULL) {
+            mod = pix_find_latest_in_program_files(L"WinPixEventRuntime.dll");
+        }
+        pix_bind_runtime(mod);
+    }
+    return current_ctx_handle();
+#else
+    return 0ULL;
+#endif
+}
+
+JGDT_EXPORT uint64_t jgdt_pix_load_path(const jgdt_os_char_t *explicitPath) {
+#if defined(_WIN32)
+    const wchar_t *wpath = (const wchar_t *)explicitPath;
     pix_probe_attached_modules();
     if (wpath != NULL && wpath[0] != L'\0') {
         DWORD attrs = GetFileAttributesW(wpath);
@@ -389,26 +405,10 @@ JGDT_EXPORT uint64_t jgdt_pix_load_utf16(const uint16_t *pathUtf16) {
         } else {
             pix_bind_runtime(LoadLibraryW(wpath));
         }
-        return current_ctx_handle();
-    }
-
-    /* An empty explicit path counts as "attempted and failed": keep whatever the
-     * probe found but never fall back to a default bind. Only a NULL path
-     * triggers the default bind below. */
-    if (wpath != NULL) {
-        return current_ctx_handle();
-    }
-
-    if (g_pix.runtime_mod == NULL) {
-        HMODULE mod = LoadLibraryW(L"WinPixEventRuntime.dll");
-        if (mod == NULL) {
-            mod = pix_find_latest_in_program_files(L"WinPixEventRuntime.dll");
-        }
-        pix_bind_runtime(mod);
     }
     return current_ctx_handle();
 #else
-    (void)pathUtf16;
+    (void)explicitPath;
     return 0ULL;
 #endif
 }
@@ -444,12 +444,12 @@ JGDT_EXPORT void jgdt_pix_report_counter_utf16(uint64_t handle, const uint16_t *
 #endif
 }
 
-JGDT_EXPORT int32_t jgdt_pix_begin_capture_utf16(uint64_t handle, int32_t flags, const uint16_t *fileNameUtf16) {
+JGDT_EXPORT int32_t jgdt_pix_begin_capture(uint64_t handle, int32_t flags, const jgdt_os_char_t *fileName) {
 #if defined(_WIN32)
     if (handle == 0ULL || g_pix.begin_capture2 == NULL) {
         return (int32_t)E_FAIL;
     }
-    if (fileNameUtf16 == NULL) {
+    if (fileName == NULL) {
         return (int32_t)g_pix.begin_capture2((DWORD)flags, NULL);
     }
     /* PIXCaptureParameters/TimingCaptureParameters grew fields in newer
@@ -460,10 +460,10 @@ JGDT_EXPORT int32_t jgdt_pix_begin_capture_utf16(uint64_t handle, int32_t flags,
         uint8_t Padding[512 - sizeof(const wchar_t *)];
     } params;
     memset(&params, 0, sizeof(params));
-    params.FileName = (const wchar_t *)fileNameUtf16;
+    params.FileName = (const wchar_t *)fileName;
     return (int32_t)g_pix.begin_capture2((DWORD)flags, &params);
 #else
-    (void)handle; (void)flags; (void)fileNameUtf16;
+    (void)handle; (void)flags; (void)fileName;
     return -1;
 #endif
 }
@@ -492,14 +492,14 @@ JGDT_EXPORT int32_t jgdt_pix_get_capture_state(uint64_t handle) {
 #endif
 }
 
-JGDT_EXPORT int32_t jgdt_pix_gpu_capture_next_frames_utf16(uint64_t handle, const uint16_t *fileNameUtf16, int32_t numFrames) {
+JGDT_EXPORT int32_t jgdt_pix_gpu_capture_next_frames(uint64_t handle, const jgdt_os_char_t *fileName, int32_t numFrames) {
 #if defined(_WIN32)
-    if (handle == 0ULL || g_pix.gpu_capture_next_frames == NULL || fileNameUtf16 == NULL) {
+    if (handle == 0ULL || g_pix.gpu_capture_next_frames == NULL || fileName == NULL) {
         return (int32_t)E_FAIL;
     }
-    return (int32_t)g_pix.gpu_capture_next_frames((const wchar_t *)fileNameUtf16, (UINT32)numFrames);
+    return (int32_t)g_pix.gpu_capture_next_frames((const wchar_t *)fileName, (UINT32)numFrames);
 #else
-    (void)handle; (void)fileNameUtf16; (void)numFrames;
+    (void)handle; (void)fileName; (void)numFrames;
     return -1;
 #endif
 }

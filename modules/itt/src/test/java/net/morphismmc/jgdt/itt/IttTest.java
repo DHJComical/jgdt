@@ -32,6 +32,14 @@ class IttTest {
             }
         }
 
+        // Exercise > 120-char heap fallback and Emoji surrogate pair UTF-8 encoding.
+        StringBuilder longName = new StringBuilder("itt.\uD83D\uDE80.");
+        for (int i = 0; i < 160; i++) {
+            longName.append('x');
+        }
+        IttStringHandle longHandle = domain.stringHandle(longName.toString());
+        assertNotNull(longHandle);
+
         try (IttCounter counter = Itt.counter("DrawCalls", "jgdt.itt.test", IttCounterType.U64)) {
             counter.setValue(10L);
             counter.increment(5L);

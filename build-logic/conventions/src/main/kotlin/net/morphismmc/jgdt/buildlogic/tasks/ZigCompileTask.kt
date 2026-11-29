@@ -20,12 +20,13 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.security.MessageDigest
 import javax.inject.Inject
 
 /**
  * Invokes `zig build` with the shared native/build.zig to cross-compile one
- * jgdt native module for a single target. Upstream dependencies are resolved
- * lazily through native/build.zig.zon by the Zig package manager.
+ * jgdt native module for a single target, then emits a `.sha256` sidecar file
+ * next to the compiled library for fast streaming verification in NativeLoader.
  */
 @CacheableTask
 abstract class ZigCompileTask : DefaultTask() {
@@ -61,16 +62,25 @@ abstract class ZigCompileTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val buildZonFile: RegularFileProperty
 
+    /** Shared C ABI/JNI headers in native/common/. */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val commonIncludeDir: DirectoryProperty
+
     /** The module's native/ directory (src + vendored includes); tracked for UP-TO-DATE checks. */
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val nativeSourceDir: DirectoryProperty
 
-    /** Generated C/C++ sources outside native/ (e.g. jgdt_<mod>_jni.c from GenerateBindingsTask). */
-    @get:InputFiles
-    @get:Optional
+    /** Generated JNI C forwarding source directory (`jgdt_<mod>_jni.c`). */
+    @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val extraSources: org.gradle.api.file.ConfigurableFileCollection
+    abstract val jniCDir: DirectoryProperty
+
+    /** Generated plain-C ABI header directory (`jgdt_<mod>.h`). */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val cAbiDir: DirectoryProperty
 
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -99,6 +109,8 @@ abstract class ZigCompileTask : DefaultTask() {
     @TaskAction
     fun compile() {
         val nativeTarget = target.get()
+        val mod = zigModule.get()
+        val libBase = libraryBaseName.get()
 
         val outRoot = outputRootDir.get().asFile
         outRoot.deleteRecursively()
@@ -114,6 +126,9 @@ abstract class ZigCompileTask : DefaultTask() {
         Files.createDirectories(localCache)
         Files.createDirectories(pkgDir)
 
+        val jniCFile = jniCDir.get().asFile.toPath().resolve("jgdt_${mod}_jni.c")
+        val cAbiPath = cAbiDir.get().asFile.toPath()
+        val installSubdir = "META-INF/natives/${nativeTarget.classifier}"
         val zigExe = zigService.get().resolveZigExecutable()
 
         execOps.exec {
@@ -122,19 +137,33 @@ abstract class ZigCompileTask : DefaultTask() {
                 "build",
                 "--build-file", buildFile.get().asFile.absolutePath,
                 "--prefix", outRoot.absolutePath,
-                "-Dmodule=${zigModule.get()}",
+                "-Dmodule=$mod",
                 "-Dtarget=${nativeTarget.zigTriple}",
                 "-Doptimize=ReleaseFast",
-                "-Dlibname=${libraryBaseName.get()}",
+                "-Dlibname=$libBase",
                 "-Djdk_include=${jdkIncludeDir.get().asFile.absolutePath}",
                 "-Djni_md=${mdDir.toAbsolutePath()}",
                 "-Djni_headers=${jniHeadersDir.get().asFile.absolutePath}",
-                "-Dinstall_subdir=META-INF/natives/${nativeTarget.classifier}",
+                "-Djni_c=${jniCFile.toAbsolutePath()}",
+                "-Dc_abi_include=${cAbiPath.toAbsolutePath()}",
+                "-Dinstall_subdir=$installSubdir",
             )
             environment("ZIG_GLOBAL_CACHE_DIR", globalCache.toAbsolutePath().toString())
             environment("ZIG_LOCAL_CACHE_DIR", localCache.toAbsolutePath().toString())
             environment("ZIG_LOCAL_PKG_DIR", pkgDir.toAbsolutePath().toString())
         }
+
+        val libFileName = nativeTarget.libraryFileName(libBase)
+        val libFile = outRoot.toPath().resolve(installSubdir).resolve(libFileName)
+        check(Files.isRegularFile(libFile)) {
+            "Expected compiled native library not found at $libFile"
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(libFile))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        Files.write(
+            libFile.resolveSibling("$libFileName.sha256"),
+            "$hex\n".toByteArray(StandardCharsets.US_ASCII),
+        )
     }
 
     companion object {
