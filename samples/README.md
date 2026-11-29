@@ -7,7 +7,7 @@ Runnable sample applications demonstrating `jgdt` modules with **LWJGL 2 (OpenGL
 | Sample | Graphics Stack | Modules Demonstrated | Primary Entry Point |
 | :--- | :--- | :--- | :--- |
 | [lwjgl2-opengl](lwjgl2-opengl/build.gradle.kts) | Java 8 + LWJGL `2.9.3` (OpenGL 3.2 Core Profile) | `jgdt-renderdoc` | [`Lwjgl2RenderDocDemo`](lwjgl2-opengl/src/main/java/net/morphismmc/jgdt/samples/lwjgl2/Lwjgl2RenderDocDemo.java) |
-| [lwjgl3-vulkan](lwjgl3-vulkan/build.gradle.kts) | LWJGL `3.3.6` (GLFW + Vulkan `1.0`) | `jgdt-renderdoc`, `jgdt-tracy`, `jgdt-nvtx` | [`Lwjgl3VulkanSample`](lwjgl3-vulkan/src/main/java/net/morphismmc/jgdt/samples/lwjgl3/Lwjgl3VulkanSample.java) |
+| [lwjgl3-vulkan](lwjgl3-vulkan/build.gradle.kts) | LWJGL `3.3.6` (GLFW + Vulkan `1.0`) | `jgdt-renderdoc`, `jgdt-tracy`, `jgdt-nvtx`, `jgdt-jfr`, `jgdt-aftermath` | [`Lwjgl3VulkanSample`](lwjgl3-vulkan/src/main/java/net/morphismmc/jgdt/samples/lwjgl3/Lwjgl3VulkanSample.java) |
 
 ---
 
@@ -51,6 +51,8 @@ Demonstrates multi-tool instrumentation alongside LWJGL 3 + Vulkan:
 - **RenderDoc**: Calls `RenderDoc.enableVulkanImplicitLayer()` before `vkCreateInstance`, attaches passively via `RenderDoc.attach()`, and extracts `RENDERDOC_DevicePointer` with `RenderDoc.devicePointerFromVkInstance(vkInstance.address())`.
 - **Tracy**: Sets thread names (`MainThread`, `VkWorker-N`), caches `SourceLocation` handles (`VulkanFrameLoop`, `CommandBufferRecord`), configures and plots `WorkerDurationUs`, tracks off-heap staging memory via `Tracy.memoryAllocNamed` / `memoryFreeNamed` (`VkStagingBuffer`), and marks frames (`Tracy.frameMark()`).
 - **NVTX**: Emits colored `NvtxRange` scopes (`VkFrame#N`, `RecordCmdBuf`) across main and worker threads.
+- **JFR**: Emits custom `jgdt.Zone`, `jgdt.PlotLong`, and `jgdt.Frame` JDK Flight Recorder events (`Jfr.get()`) on Java 11+.
+- **Aftermath**: Initializes GPU crash dump monitoring (`Aftermath.load()`, `enableGpuCrashDumps`) before `vkCreateInstance` and records per-frame breadcrumb markers (`recordMarker`).
 
 ### Running
 

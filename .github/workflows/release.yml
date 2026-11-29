@@ -8,6 +8,9 @@ on:
       - 'tracy/v*'
       - 'itt/v*'
       - 'pix/v*'
+      - 'signpost/v*'
+      - 'jfr/v*'
+      - 'aftermath/v*'
       - 'profiler/v*'
 
 permissions:

@@ -29,7 +29,7 @@ with transparent **Java 25+ Panama FFM** Multi-Release acceleration
 ## Highlights
 
 - **Zero Runtime Dependencies**: Every artifact compiles with `--release 8`, ships an `Automatic-Module-Name` for JPMS, and introduces zero transitive runtime dependencies.
-- **Dual-Runtime Multi-Release JARs (JNI + Java 25 Panama FFM)**: Java 8–24 runtimes invoke stack-buffered C11 JNI bindings, while JDK 25+ loads `META-INF/versions/25` classes using `SymbolLookup.libraryLookup` and `Linker.Option.critical(...)` downcalls — **zero JNI overhead on Java 25+**. Inspect the active path at runtime via `<Module>.isFfmActive()`.
+- **Dual-Runtime Multi-Release JARs (JNI + Java 25 Panama FFM, plus Java 11 JFR)**: Java 8–24 runtimes invoke stack-buffered C11 JNI bindings, while JDK 25+ loads `META-INF/versions/25` classes using `SymbolLookup.libraryLookup` and `Linker.Option.critical(...)` downcalls — **zero JNI overhead on Java 25+**. Pure-Java `jgdt-jfr` ships a Java 8 no-op base with a live `META-INF/versions/11` `jdk.jfr` implementation. Inspect native FFM activation via `<Module>.isFfmActive()`.
 - **Single-Source-of-Truth Codegen**: A typed Kotlin DSL in `build-logic` generates the plain-C ABI header, C11 JNI forwarding shell, Java 8 JNI class, and Java 25 FFM class from one specification.
 - **Lock-Safe Content-Hashed Extraction**: Bundled natives extract to `${java.io.tmpdir}/jgdt-<user>/<lib>-<sha256>/` with `.sha256` sidecar verification, atomic moves, and owner-only permissions — preventing Windows multi-process DLL locking and shared-`/tmp` collisions.
 - **Graceful No-Op Degradation**: Missing tools or unsupported platforms never throw `UnsatisfiedLinkError`; entry points return safe no-op instances (`isAvailable() == false`).
@@ -45,6 +45,9 @@ with transparent **Java 25+ Panama FFM** Multi-Release acceleration
 | [nvtx](modules/nvtx/README.md) | `jgdt-nvtx` | `0.1.0` | NVIDIA NVTX3 `v3.7.0` | Windows, Linux | Embedded MR-JAR |
 | [itt](modules/itt/README.md) | `jgdt-itt` | `0.1.0` | Intel `ittapi` `v3.28.4` | Windows, Linux, macOS | Embedded MR-JAR |
 | [pix](modules/pix/README.md) | `jgdt-pix` | `0.1.0` | `WinPixEventRuntime` `1.0.240308001` | Windows | Embedded MR-JAR |
+| [signpost](modules/signpost/README.md) | `jgdt-signpost` | `0.1.0` | Apple `os_signpost` (`libSystem`) | macOS | Embedded MR-JAR |
+| [jfr](modules/jfr/README.md) | `jgdt-jfr` | `0.1.0` | `jdk.jfr` (`FlightRecorder`) | Pure Java 8+ (11+ active) | Pure Java MR-JAR |
+| [aftermath](modules/aftermath/README.md) | `jgdt-aftermath` | `0.1.0` | NVIDIA Nsight Aftermath (clean-room C ABI) | Windows, Linux | Embedded MR-JAR |
 | [profiler](modules/profiler/README.md) | `jgdt-profiler` | `0.1.0` | `ServiceLoader` facade + JVM telemetry | Pure Java 8+ (all) | Pure Java JAR |
 
 ---
@@ -59,6 +62,9 @@ dependencies {
     implementation("net.morphismmc.jgdt:jgdt-nvtx:0.1.0")
     implementation("net.morphismmc.jgdt:jgdt-itt:0.1.0")
     implementation("net.morphismmc.jgdt:jgdt-pix:0.1.0")
+    implementation("net.morphismmc.jgdt:jgdt-signpost:0.1.0")
+    implementation("net.morphismmc.jgdt:jgdt-jfr:0.1.0")
+    implementation("net.morphismmc.jgdt:jgdt-aftermath:0.1.0")
 
     // Optional unified facade (auto-discovers any jgdt backends on the runtime classpath)
     implementation("net.morphismmc.jgdt:jgdt-profiler:0.1.0")
@@ -100,7 +106,7 @@ if (rdoc.isAvailable()) {
 
 ### 2. Unified Multi-Backend Profiling & JVM Telemetry
 
-`jgdt-profiler` fans out zones, marks, plots, and thread names across every active `jgdt` backend discovered via `ServiceLoader` (`tracy`, `nvtx`, `itt`, `pix`), and optionally streams JVM heap, direct-buffer, GC, and thread metrics:
+`jgdt-profiler` fans out zones, marks, plots, and thread names across every active `jgdt` backend discovered via `ServiceLoader` (`tracy`, `nvtx`, `itt`, `pix`, `signpost`, `jfr`), and optionally streams JVM heap, direct-buffer, GC, and thread metrics:
 
 ```java
 Profiler.setThreadName("RenderThread");
@@ -118,7 +124,7 @@ try (JvmMetricsMonitor jvm = new JvmMetricsMonitor().start(250L)) {
 }
 ```
 
-See each module's README for backend-specific features such as Tracy zero-allocation raw zones, GPU contexts, and frame thumbnails, NVTX/ITT domains, or PIX GPU/timing captures.
+See each module's README for backend-specific features such as Tracy zero-allocation raw zones, GPU contexts, and frame thumbnails, NVTX/ITT domains, PIX GPU/timing captures, macOS `os_signpost` Instruments intervals, `jdk.jfr` Flight Recorder events, or NVIDIA Nsight Aftermath GPU crash dumps.
 
 ---
 
@@ -159,7 +165,11 @@ flowchart LR
 | `-Djgdt.nvtx.path` | `NVTX_INJECTION64_PATH` | — | Explicit NVTX injection library path |
 | `-Djgdt.itt.path` | `INTEL_LIBITTNOTIFY64` | — | Explicit Intel ITT collector library path |
 | `-Djgdt.pix.path` | `JGDT_PIX_PATH`, `PIX_PATH` | OS discovery | Explicit path to `WinPixEventRuntime.dll` or parent directory |
-| `-Djgdt.profiler.backends` | — | `auto` | Comma-separated backend filter: `auto`, `none`, or e.g. `tracy,nvtx` |
+| `-Djgdt.signpost.subsystem` | — | `net.morphismmc.jgdt` | Subsystem passed to `os_log_create` for `Signpost.defaultLog()` |
+| `-Djgdt.signpost.category` | — | `PointsOfInterest` | Category passed to `os_log_create` for `Signpost.defaultLog()` |
+| `-Djgdt.aftermath.path` | `JGDT_AFTERMATH_PATH`, `AFTERMATH_PATH`, `NVSDK_AFTERMATH_DIR` | OS discovery | Explicit path to `GFSDK_Aftermath_Lib` binary or SDK directory |
+| `-Djgdt.aftermath.apiVersion` | — | Auto-negotiated | Override `GFSDK_Aftermath_Version` enum value (e.g. `0x219`) |
+| `-Djgdt.profiler.backends` | — | `auto` | Comma-separated backend filter: `auto`, `none`, or e.g. `tracy,nvtx,jfr` |
 
 ### Gradle Build Properties
 
@@ -200,7 +210,7 @@ See the [Samples Guide](samples/README.md) for full CLI flags, keyboard controls
   ```bash
   ./gradlew :samples:lwjgl2-opengl:run -Pjgdt.sampleJavaHome=/path/to/jdk8
   ```
-- **`samples/lwjgl3-vulkan`**: LWJGL `3.3.6` demonstrating `RenderDoc.enableVulkanImplicitLayer()` before `vkCreateInstance`, `RenderDoc.devicePointerFromVkInstance(...)`, multithreaded `Tracy` zones/plots/memory pools, and `Nvtx` colored ranges:
+- **`samples/lwjgl3-vulkan`**: LWJGL `3.3.6` demonstrating `RenderDoc.enableVulkanImplicitLayer()` and `Aftermath.load()` before `vkCreateInstance`, `RenderDoc.devicePointerFromVkInstance(...)`, multithreaded `Tracy` zones/plots/memory pools, `Nvtx` colored ranges, and `Jfr` events:
   ```bash
   ./gradlew :samples:lwjgl3-vulkan:run --args="--headless-verify"
   ```

@@ -18,9 +18,14 @@ import javax.inject.Inject
 
 /**
  * Serializes the upstream dependency download for a single module:
- * `zig build --fetch=needed -Dmodule=<name> -Dfetch_only=true` fetches only the
- * lazy package that module needs. Compile tasks depend on this so parallel
- * builds never race on the same network fetch.
+ * `zig build -Dmodule=<name> -Dfetch_only=true` runs the configure pass, which
+ * demands exactly the lazy package that module needs and lets the build
+ * runner fetch it. Compile tasks depend on this so parallel builds never race
+ * on the same network fetch.
+ *
+ * Note: `zig build --fetch=needed` is intentionally NOT used here — in Zig
+ * 0.17 it only resolves eagerly-declared packages and never observes which
+ * lazy dependencies the configure pass demands, so it would fetch nothing.
  *
  * With [fetchAll] enabled the task instead runs `zig build --fetch=all`,
  * pulling every lazy dependency declared in build.zig.zon (CI pre-warm /
@@ -83,7 +88,6 @@ abstract class FetchNativeDepsTask : DefaultTask() {
         if (fetchAll.get()) {
             args.add("--fetch=all")
         } else {
-            args.add("--fetch=needed")
             args.add("-Dmodule=${zigModule.get()}")
             args.add("-Dfetch_only=true")
         }

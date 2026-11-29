@@ -14,6 +14,7 @@ class JgdtSpotlessPlugin : Plugin<Project> {
             java {
                 target(
                     "src/main/java/**/*.java",
+                    "src/main/java11/**/*.java",
                     "src/main/java25/**/*.java",
                     "src/test/java/**/*.java",
                 )

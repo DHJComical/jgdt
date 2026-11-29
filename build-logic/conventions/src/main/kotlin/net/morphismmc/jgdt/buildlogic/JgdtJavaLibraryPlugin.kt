@@ -19,10 +19,13 @@ import org.gradle.jvm.toolchain.JavaToolchainService
 class JgdtJavaLibraryPlugin : Plugin<Project> {
 
     companion object {
-        private const val JAVA25_CONFIGURED_PROP = "jgdt.internal.java25Configured"
+        private const val TEST_MRJAR_REWIRED_PROP = "jgdt.internal.testMrJarRewired"
+
+        private fun mrJarConfiguredProp(releaseVersion: Int): String =
+            "jgdt.internal.java${releaseVersion}Configured"
 
         internal fun registerJava25Sources(project: Project, dir: Provider<Directory>) {
-            val compileJava25 = ensureJava25Setup(project)
+            val compileJava25 = ensureMrJarVersionSetup(project, 25)
             compileJava25.configure {
                 source(dir)
             }
@@ -33,63 +36,67 @@ class JgdtJavaLibraryPlugin : Plugin<Project> {
             }
         }
 
-        private fun ensureJava25Setup(project: Project): TaskProvider<JavaCompile> {
-            if (project.extensions.extraProperties.has(JAVA25_CONFIGURED_PROP)) {
-                return project.tasks.named("compileJava25", JavaCompile::class.java)
+        private fun ensureMrJarVersionSetup(project: Project, releaseVersion: Int): TaskProvider<JavaCompile> {
+            val prop = mrJarConfiguredProp(releaseVersion)
+            val taskName = "compileJava$releaseVersion"
+            if (project.extensions.extraProperties.has(prop)) {
+                return project.tasks.named(taskName, JavaCompile::class.java)
             }
-            project.extensions.extraProperties.set(JAVA25_CONFIGURED_PROP, true)
+            project.extensions.extraProperties.set(prop, true)
 
             val compileJavaTask = project.tasks.named("compileJava", JavaCompile::class.java)
-            // Bind compileJava25 to a JDK 25 toolchain so the Gradle JVM version does
-            // not decide whether the JAR silently ships without META-INF/versions/25.
-            val java25Compiler = project.extensions.getByType(JavaToolchainService::class.java)
+            // Bind MRJAR version compilation to a JDK 25 toolchain so the Gradle JVM version
+            // does not decide whether the JAR silently ships without META-INF/versions/<ver>.
+            val toolchainCompiler = project.extensions.getByType(JavaToolchainService::class.java)
                 .compilerFor {
                     languageVersion.set(JavaLanguageVersion.of(25))
                 }
 
-            val compileJava25 = project.tasks.register("compileJava25", JavaCompile::class.java) {
-                javaCompiler.set(java25Compiler)
-                val java25SourceDir = project.file("src/main/java25")
-                if (java25SourceDir.isDirectory) {
-                    source(project.fileTree(java25SourceDir))
+            val versionSourceDir = project.file("src/main/java$releaseVersion")
+            val compileVersion = project.tasks.register(taskName, JavaCompile::class.java) {
+                javaCompiler.set(toolchainCompiler)
+                if (versionSourceDir.isDirectory) {
+                    source(project.fileTree(versionSourceDir))
                 }
-                destinationDirectory.set(project.layout.buildDirectory.dir("classes/java/java25"))
+                destinationDirectory.set(project.layout.buildDirectory.dir("classes/java/java$releaseVersion"))
                 classpath = project.files(
                     compileJavaTask.flatMap { it.destinationDirectory },
                     project.configurations.named("compileClasspath"),
                 )
-                options.release.set(25)
+                options.release.set(releaseVersion)
                 options.encoding = "UTF-8"
                 dependsOn(compileJavaTask)
             }
 
             val jarTask = project.tasks.named("jar", Jar::class.java) {
-                dependsOn(compileJava25)
-                into("META-INF/versions/25") {
-                    from(compileJava25.flatMap { it.destinationDirectory })
+                dependsOn(compileVersion)
+                into("META-INF/versions/$releaseVersion") {
+                    from(compileVersion.flatMap { it.destinationDirectory })
                 }
                 manifest {
                     attributes(mapOf("Multi-Release" to "true"))
                 }
             }
 
-            val java25SourceDir = project.file("src/main/java25")
-            if (java25SourceDir.isDirectory) {
+            if (versionSourceDir.isDirectory) {
                 project.tasks.named("sourcesJar", Jar::class.java) {
-                    into("META-INF/versions/25") {
-                        from(java25SourceDir)
+                    into("META-INF/versions/$releaseVersion") {
+                        from(versionSourceDir)
                     }
                 }
             }
 
-            val mainClassesDirs = project.extensions.getByType(SourceSetContainer::class.java)
-                .named("main").get().output.classesDirs
-            project.tasks.named("test", Test::class.java) {
-                dependsOn(jarTask)
-                classpath = classpath.minus(mainClassesDirs).plus(project.files(jarTask.flatMap { it.archiveFile }))
+            if (!project.extensions.extraProperties.has(TEST_MRJAR_REWIRED_PROP)) {
+                project.extensions.extraProperties.set(TEST_MRJAR_REWIRED_PROP, true)
+                val mainClassesDirs = project.extensions.getByType(SourceSetContainer::class.java)
+                    .named("main").get().output.classesDirs
+                project.tasks.named("test", Test::class.java) {
+                    dependsOn(jarTask)
+                    classpath = classpath.minus(mainClassesDirs).plus(project.files(jarTask.flatMap { it.archiveFile }))
+                }
             }
 
-            return compileJava25
+            return compileVersion
         }
     }
 
@@ -136,8 +143,11 @@ class JgdtJavaLibraryPlugin : Plugin<Project> {
             }
         }
 
+        if (project.file("src/main/java11").isDirectory) {
+            ensureMrJarVersionSetup(project, 11)
+        }
         if (project.file("src/main/java25").isDirectory) {
-            ensureJava25Setup(project)
+            ensureMrJarVersionSetup(project, 25)
         }
         configureTestLauncher(project)
     }

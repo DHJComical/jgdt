@@ -47,7 +47,7 @@ abstract class ZigCompileTask : DefaultTask() {
     @get:Input
     abstract val target: Property<NativeTarget>
 
-    /** Module key dispatched via -Dmodule= (e.g. tracy, itt, nvtx, pix, renderdoc). */
+    /** Module key dispatched via -Dmodule= (e.g. tracy, itt, nvtx, pix, renderdoc, signpost, aftermath). */
     @get:Input
     abstract val zigModule: Property<String>
 

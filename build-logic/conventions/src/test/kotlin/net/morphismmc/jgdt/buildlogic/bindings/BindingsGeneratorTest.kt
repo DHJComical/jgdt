@@ -22,10 +22,12 @@ class BindingsGeneratorTest {
     fun allModuleSpecsGenerateConsistentFourArtifacts(@TempDir tempDir: File) {
         val task = createTask()
         val modules = listOf(
+            Triple("aftermath", "net.morphismmc.jgdt.aftermath", "jgdt_aftermath"),
             Triple("itt", "net.morphismmc.jgdt.itt", "jgdt_itt"),
             Triple("nvtx", "net.morphismmc.jgdt.nvtx", "jgdt_nvtx"),
             Triple("pix", "net.morphismmc.jgdt.pix", "jgdt_pix"),
             Triple("renderdoc", "net.morphismmc.jgdt.renderdoc", "jgdt_renderdoc"),
+            Triple("signpost", "net.morphismmc.jgdt.signpost", "jgdt_signpost"),
             Triple("tracy", "net.morphismmc.jgdt.tracy", "jgdt_tracy"),
         )
         for ((mod, pkg, libName) in modules) {

@@ -11,6 +11,9 @@ Fixes #
 - [ ] `nvtx`
 - [ ] `itt`
 - [ ] `pix`
+- [ ] `signpost`
+- [ ] `jfr`
+- [ ] `aftermath`
 - [ ] `profiler`
 - [ ] `build-logic` / `native`
 - [ ] `samples` / documentation / CI

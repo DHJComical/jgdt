@@ -17,6 +17,9 @@ body:
         - jgdt-nvtx
         - jgdt-itt
         - jgdt-pix
+        - jgdt-signpost
+        - jgdt-jfr
+        - jgdt-aftermath
         - jgdt-profiler
         - NativeLoader / build-logic / Zig toolchain
     validations:

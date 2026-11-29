@@ -8,7 +8,7 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 
 abstract class JgdtNativeExtension {
-    /** Module key dispatched to native/build.zig via -Dmodule= (tracy, itt, nvtx, pix, renderdoc). */
+    /** Module key dispatched to native/build.zig via -Dmodule= (tracy, itt, nvtx, pix, renderdoc, signpost, aftermath). */
     abstract val zigModule: Property<String>
     abstract val libraryName: Property<String>
     abstract val nativePackage: Property<String>

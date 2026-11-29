@@ -31,7 +31,15 @@ class NativeLoaderTest {
         Path second =
                 NativeLoader.extractToCache(new ByteArrayInputStream(payload), "jgdt_test", "jgdt_test.dll", tempDir);
         assertEquals(first, second);
-        assertEquals(sentinelTime, Files.getLastModifiedTime(second));
+        // A rewrite would bump the mtime to ~now, so requiring it to stay at or
+        // below the sentinel proves the hash-matched file was reused untouched.
+        // Exact FileTime equality is too strict: JDK 8 ports (e.g. macOS) and
+        // some filesystems only report second-precision mtimes, truncating the
+        // sentinel on write or read.
+        long secondMillis = Files.getLastModifiedTime(second).toMillis();
+        assertTrue(
+                secondMillis <= sentinelTime.toMillis(),
+                "cached file should be reused untouched, but its mtime advanced: " + secondMillis);
     }
 
     @Test

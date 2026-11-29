@@ -21,6 +21,8 @@ dependencies {
     runtimeOnly("net.morphismmc.jgdt:jgdt-nvtx:0.1.0")
     runtimeOnly("net.morphismmc.jgdt:jgdt-itt:0.1.0")
     runtimeOnly("net.morphismmc.jgdt:jgdt-pix:0.1.0")
+    runtimeOnly("net.morphismmc.jgdt:jgdt-signpost:0.1.0")
+    runtimeOnly("net.morphismmc.jgdt:jgdt-jfr:0.1.0")
     runtimeOnly("net.morphismmc.jgdt:jgdt-tracy:0.15.0-0.1.0")
     runtimeOnly("net.morphismmc.jgdt:jgdt-tracy:0.15.0-0.1.0:natives-windows-x86_64")
 }
@@ -58,5 +60,5 @@ try (JvmMetricsMonitor jvm = new JvmMetricsMonitor().start(250L)) {
 
 ## Configuration & Notes
 
-- **Backend Selection**: Control discovered backends via `-Djgdt.profiler.backends=auto|none|tracy,nvtx,itt,pix` (default: `auto`), or call `Profiler.reloadAutoBackends()` after modifying the property.
+- **Backend Selection**: Control discovered backends via `-Djgdt.profiler.backends=auto|none|tracy,nvtx,itt,pix,signpost,jfr` (default: `auto`), or call `Profiler.reloadAutoBackends()` after modifying the property.
 - **Native Initialization**: `Profiler` class initialization probes `isAvailable()` on each discovered `ProfilerBackend`, which loads that backend's native library unless `-Djgdt.profiler.backends=none` is set.

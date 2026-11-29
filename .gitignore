@@ -25,3 +25,6 @@ replay_pid*
 *.rdc
 .DS_Store
 Thumbs.db
+
+# Local proprietary SDKs
+.local-sdks/

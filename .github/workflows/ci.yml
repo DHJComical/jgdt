@@ -38,7 +38,7 @@ jobs:
 
       - name: Build, test, and verify all modules and samples
         shell: bash
-        run: ./gradlew check build publishToMavenLocal :samples:lwjgl3-vulkan:run --args="--headless-verify" -Pjgdt.allTargets=true
+        run: ./gradlew :build-logic:conventions:test check build publishToMavenLocal :samples:lwjgl3-vulkan:run --args="--headless-verify" -Pjgdt.allTargets=true --max-workers=2
 
   jni-path-verify:
     timeout-minutes: 20

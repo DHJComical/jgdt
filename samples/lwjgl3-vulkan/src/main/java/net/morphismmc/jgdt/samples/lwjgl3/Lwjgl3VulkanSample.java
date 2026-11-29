@@ -1,12 +1,17 @@
 package net.morphismmc.jgdt.samples.lwjgl3;
 
 import java.nio.ByteBuffer;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import net.morphismmc.jgdt.aftermath.Aftermath;
+import net.morphismmc.jgdt.aftermath.AftermathFlags;
+import net.morphismmc.jgdt.jfr.Jfr;
+import net.morphismmc.jgdt.jfr.JfrZoneScope;
 import net.morphismmc.jgdt.nvtx.Nvtx;
 import net.morphismmc.jgdt.nvtx.NvtxColors;
 import net.morphismmc.jgdt.nvtx.NvtxRange;
@@ -30,8 +35,10 @@ import org.lwjgl.vulkan.VkInstanceCreateInfo;
  * <ul>
  *   <li>{@link RenderDoc#enableVulkanImplicitLayer()} before {@code vkCreateInstance}</li>
  *   <li>{@link RenderDoc#devicePointerFromVkInstance(long)} extraction</li>
+ *   <li>{@link Aftermath#load()} and GPU crash dump initialization before {@code vkCreateInstance}, plus per-frame breadcrumbs</li>
  *   <li>Multithreaded {@link Tracy} zones, cached {@link SourceLocation}, plots, and native memory tracking</li>
  *   <li>{@link Nvtx} colored ranges</li>
+ *   <li>{@link Jfr} custom JDK Flight Recorder zones, plots, and frame markers</li>
  * </ul>
  */
 public final class Lwjgl3VulkanSample {
@@ -49,15 +56,28 @@ public final class Lwjgl3VulkanSample {
         // Must be set BEFORE Vulkan loads / vkCreateInstance is called.
         boolean layerEnabled = RenderDoc.enableVulkanImplicitLayer();
         RenderDoc rdoc = RenderDoc.attach();
+        Aftermath aftermath = Aftermath.load();
+        if (aftermath.isAvailable()) {
+            aftermath.setApplicationInfo("jgdt-lwjgl3-vulkan-sample", "0.1.0");
+            aftermath.enableGpuCrashDumps(
+                    Paths.get("build/aftermath-dumps"),
+                    AftermathFlags.WATCHED_API_VULKAN,
+                    AftermathFlags.CRASH_DUMP_FEATURE_DEFER_DEBUG_INFO_CALLBACKS);
+        }
 
         Tracy.setThreadName("MainThread");
         Tracy.appInfo("jgdt LWJGL3 Vulkan Sample");
         Tracy.plotConfig("WorkerDurationUs", PlotFormat.NUMBER, false, true, 0x33CC88);
+        Jfr jfr = Jfr.get();
 
         System.out.println("[jgdt-vk] RenderDoc implicitLayerEnv=" + layerEnabled
                 + ", attached=" + rdoc.isAvailable()
                 + ", tracyAvailable=" + Tracy.isAvailable()
-                + ", nvtxAvailable=" + Nvtx.isAvailable());
+                + ", nvtxAvailable=" + Nvtx.isAvailable()
+                + ", jfrAvailable=" + jfr.isAvailable()
+                + ", jfrRecording=" + jfr.isRecording()
+                + ", aftermathAvailable=" + aftermath.isAvailable()
+                + ", aftermathStatus=" + aftermath.getCrashDumpStatus());
 
         VkInstance vkInstance = tryCreateVulkanInstance();
         if (vkInstance != null) {
@@ -85,8 +105,10 @@ public final class Lwjgl3VulkanSample {
         int frames = headlessVerify ? 5 : 60;
         try {
             for (int f = 0; f < frames; f++) {
+                aftermath.recordMarker("VkFrame#" + f);
                 try (NvtxRange nvtxFrame = Nvtx.range("VkFrame#" + f, NvtxColors.CYAN);
-                        ZoneScope tracyFrame = Tracy.zone(frameLoc)) {
+                        ZoneScope tracyFrame = Tracy.zone(frameLoc);
+                        JfrZoneScope jfrFrame = jfr.zone("VkFrame#" + f, 0xFF33CCFF)) {
                     tracyFrame.value(f);
 
                     ByteBuffer staging = MemoryUtil.memAlloc(4096);
@@ -102,7 +124,8 @@ public final class Lwjgl3VulkanSample {
                                 Tracy.setThreadName("VkWorker-" + workerId);
                                 long startNs = System.nanoTime();
                                 try (NvtxRange nr = Nvtx.range("RecordCmdBuf", NvtxColors.ORANGE);
-                                        ZoneScope wz = Tracy.zone(workerLoc)) {
+                                        ZoneScope wz = Tracy.zone(workerLoc);
+                                        JfrZoneScope jz = jfr.zone("RecordCmdBuf", 0xFFFF9933)) {
                                     wz.text("worker=" + workerId);
                                     long sum = 0L;
                                     for (int k = 0; k < 10_000; k++) {
@@ -118,17 +141,22 @@ public final class Lwjgl3VulkanSample {
                         totalUs += future.get();
                     }
                     Tracy.plot("WorkerDurationUs", totalUs);
+                    jfr.plot("WorkerDurationUs", totalUs);
 
                     Tracy.memoryFreeNamed(addr, "VkStagingBuffer");
                     MemoryUtil.memFree(staging);
                 }
                 Tracy.frameMark();
+                jfr.frameMark();
                 if (!headlessVerify) {
                     Thread.sleep(16L);
                 }
             }
         } finally {
             workers.shutdownNow();
+            if (aftermath.isAvailable()) {
+                aftermath.disableGpuCrashDumps();
+            }
         }
         System.out.println("[jgdt-vk] Completed " + frames + " instrumented frames cleanly.");
     }

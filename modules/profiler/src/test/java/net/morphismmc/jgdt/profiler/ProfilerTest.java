@@ -14,7 +14,24 @@ class ProfilerTest {
     @Test
     void autoDiscoveryFindsAvailableBackendsAndFansOutToCustomBackend() throws Exception {
         List<ProfilerBackend> active = Profiler.getActiveBackends();
-        assertFalse(active.isEmpty(), "Expected at least Tracy/NVTX/ITT backends in test classpath");
+        assertFalse(active.isEmpty(), "Expected at least Tracy/NVTX/ITT/JFR backends in test classpath");
+
+        boolean hasJfrClass = false;
+        try {
+            Class<?> frClass = Class.forName("jdk.jfr.FlightRecorder");
+            hasJfrClass = Boolean.TRUE.equals(frClass.getMethod("isAvailable").invoke(null));
+        } catch (Throwable ignored) {
+        }
+        if (hasJfrClass) {
+            boolean foundJfr = false;
+            for (ProfilerBackend b : active) {
+                if ("jfr".equals(b.getName())) {
+                    foundJfr = true;
+                    break;
+                }
+            }
+            assertTrue(foundJfr, "Expected 'jfr' backend to be auto-discovered on Java 11+");
+        }
 
         final List<String> events = new ArrayList<String>();
         ProfilerBackend mock = new ProfilerBackend() {

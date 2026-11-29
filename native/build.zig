@@ -127,6 +127,20 @@ const specs = std.StaticStringMap(ModuleSpec).initComptime(.{
             },
         },
     } },
+    .{ "signpost", ModuleSpec{
+        .lang = .c,
+        .sources = &.{
+            "../modules/signpost/native/src/jgdt_signpost.c",
+        },
+        .macos_libs = &.{"pthread"},
+    } },
+    .{ "aftermath", ModuleSpec{
+        .lang = .c,
+        .sources = &.{
+            "../modules/aftermath/native/src/jgdt_aftermath.c",
+        },
+        .linux_libs = &.{ "dl", "pthread" },
+    } },
 });
 
 const common_flags: []const []const u8 = &.{
@@ -148,17 +162,37 @@ pub fn build(b: *std.Build) void {
     const module_name = b.option(
         []const u8,
         "module",
-        "Native module to compile (tracy/itt/nvtx/pix/renderdoc). Omit to fetch dependencies only.",
+        "Native module to compile (tracy/itt/nvtx/pix/renderdoc/signpost/aftermath). Omit to fetch dependencies only.",
     ) orelse return;
 
     const spec = specs.get(module_name) orelse
-        std.debug.panic("unknown -Dmodule value '{s}'; expected one of: tracy, itt, nvtx, pix, renderdoc", .{module_name});
+        std.debug.panic("unknown -Dmodule value '{s}'; expected one of: tracy, itt, nvtx, pix, renderdoc, signpost, aftermath", .{module_name});
 
     const fetch_only = b.option(
         bool,
         "fetch_only",
         "Only trigger lazy dependency fetch for -Dmodule without configuring compilation.",
     ) orelse false;
+
+    // All -D options must be registered before the lazyDependency early
+    // return below: zig validates the command line at the end of every
+    // configure pass, including passes that abort early because a lazy
+    // dependency is not fetched yet. Options registered only after that
+    // point are reported as "invalid option" on a cold package cache,
+    // which kills the run before the dependency can be fetched.
+    // Required-value validation is deferred until after the fetch.
+    const libname = b.option([]const u8, "libname", "Output library base name") orelse
+        b.fmt("jgdt_{s}", .{module_name});
+    const jdk_include = b.option([]const u8, "jdk_include", "Path to $JAVA_HOME/include");
+    const jni_md = b.option([]const u8, "jni_md", "Directory containing generated jni_md.h");
+    const jni_headers = b.option([]const u8, "jni_headers", "Directory containing javac -h generated headers");
+    const jni_c = b.option([]const u8, "jni_c", "Path to generated jgdt_<mod>_jni.c");
+    const c_abi_include = b.option([]const u8, "c_abi_include", "Directory containing generated jgdt_<mod>.h");
+    const install_subdir = b.option(
+        []const u8,
+        "install_subdir",
+        "Install directory for the shared library, relative to prefix",
+    ) orelse "lib";
 
     const dep: ?*std.Build.Dependency = if (spec.dep) |d|
         b.lazyDependency(d.zon_name, .{}) orelse return
@@ -167,23 +201,16 @@ pub fn build(b: *std.Build) void {
 
     if (fetch_only) return;
 
-    const libname = b.option([]const u8, "libname", "Output library base name") orelse
-        b.fmt("jgdt_{s}", .{module_name});
-    const jdk_include = b.option([]const u8, "jdk_include", "Path to $JAVA_HOME/include") orelse
+    const jdk_include_dir = jdk_include orelse
         std.debug.panic("missing -Djdk_include", .{});
-    const jni_md = b.option([]const u8, "jni_md", "Directory containing generated jni_md.h") orelse
+    const jni_md_dir = jni_md orelse
         std.debug.panic("missing -Djni_md", .{});
-    const jni_headers = b.option([]const u8, "jni_headers", "Directory containing javac -h generated headers") orelse
+    const jni_headers_dir = jni_headers orelse
         std.debug.panic("missing -Djni_headers", .{});
-    const jni_c = b.option([]const u8, "jni_c", "Path to generated jgdt_<mod>_jni.c") orelse
+    const jni_c_path = jni_c orelse
         std.debug.panic("missing -Djni_c", .{});
-    const c_abi_include = b.option([]const u8, "c_abi_include", "Directory containing generated jgdt_<mod>.h") orelse
+    const c_abi_include_dir = c_abi_include orelse
         std.debug.panic("missing -Dc_abi_include", .{});
-    const install_subdir = b.option(
-        []const u8,
-        "install_subdir",
-        "Install directory for the shared library, relative to prefix",
-    ) orelse "lib";
 
     const mod = b.createModule(.{
         .target = target,
@@ -195,10 +222,10 @@ pub fn build(b: *std.Build) void {
     });
 
     mod.addIncludePath(b.path("common"));
-    mod.addIncludePath(.{ .cwd_relative = c_abi_include });
-    mod.addIncludePath(.{ .cwd_relative = jdk_include });
-    mod.addIncludePath(.{ .cwd_relative = jni_md });
-    mod.addIncludePath(.{ .cwd_relative = jni_headers });
+    mod.addIncludePath(.{ .cwd_relative = c_abi_include_dir });
+    mod.addIncludePath(.{ .cwd_relative = jdk_include_dir });
+    mod.addIncludePath(.{ .cwd_relative = jni_md_dir });
+    mod.addIncludePath(.{ .cwd_relative = jni_headers_dir });
     for (spec.includes) |inc| {
         mod.addIncludePath(b.path(inc));
     }
@@ -231,7 +258,7 @@ pub fn build(b: *std.Build) void {
     }
     cflags.append(b.allocator, "-std=c11") catch @panic("OOM");
     mod.addCSourceFile(.{
-        .file = .{ .cwd_relative = jni_c },
+        .file = .{ .cwd_relative = jni_c_path },
         .flags = cflags.items,
         .language = .c,
     });

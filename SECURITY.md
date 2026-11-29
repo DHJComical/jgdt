@@ -11,6 +11,9 @@ Each `jgdt` module is versioned independently. Security fixes are applied to the
 | `jgdt-nvtx` | `0.1.x` | Supported |
 | `jgdt-itt` | `0.1.x` | Supported |
 | `jgdt-pix` | `0.1.x` | Supported |
+| `jgdt-signpost` | `0.1.x` | Supported |
+| `jgdt-jfr` | `0.1.x` | Supported |
+| `jgdt-aftermath` | `0.1.x` | Supported |
 | `jgdt-profiler` | `0.1.x` | Supported |
 
 ## Reporting a Vulnerability
@@ -51,5 +54,6 @@ By design, the following overrides load user-specified native binaries directly 
 - `-Djgdt.nvtx.path` (`NVTX_INJECTION64_PATH`)
 - `-Djgdt.itt.path` (`INTEL_LIBITTNOTIFY64`)
 - `-Djgdt.pix.path` (`JGDT_PIX_PATH`, `PIX_PATH`)
+- `-Djgdt.aftermath.path` (`JGDT_AFTERMATH_PATH`, `AFTERMATH_PATH`, `NVSDK_AFTERMATH_DIR`)
 
 Ensure these properties and environment variables are only set from trusted process configurations.

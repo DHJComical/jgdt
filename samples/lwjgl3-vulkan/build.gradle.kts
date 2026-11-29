@@ -18,6 +18,8 @@ dependencies {
     implementation(project(":modules:renderdoc"))
     implementation(project(":modules:tracy"))
     implementation(project(":modules:nvtx"))
+    implementation(project(":modules:jfr"))
+    implementation(project(":modules:aftermath"))
     runtimeOnly(project(path = ":modules:tracy", configuration = "hostNativeRuntime"))
 
     implementation(libs.lwjgl3.core)
@@ -39,5 +41,9 @@ application {
 tasks.named<JavaExec>("run") {
     if (JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_24)) {
         jvmArgs("--enable-native-access=ALL-UNNAMED")
+    }
+    val localAftermathSdkDir = rootProject.file(".local-sdks/aftermath")
+    if (localAftermathSdkDir.isDirectory && System.getProperty("jgdt.aftermath.path") == null) {
+        systemProperty("jgdt.aftermath.path", localAftermathSdkDir.absolutePath)
     }
 }

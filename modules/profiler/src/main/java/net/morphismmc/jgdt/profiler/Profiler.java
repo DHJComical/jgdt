@@ -6,7 +6,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /**
  * Optional unified profiling facade dispatching zones, marks, frame boundaries, plots, and
  * thread names across all active backends. Backends are provided by the jgdt modules
- * themselves ({@code jgdt-tracy}, {@code jgdt-nvtx}, {@code jgdt-itt}, {@code jgdt-pix})
+ * themselves ({@code jgdt-tracy}, {@code jgdt-nvtx}, {@code jgdt-itt}, {@code jgdt-pix},
+ * {@code jgdt-signpost}, {@code jgdt-jfr})
  * and auto-discovered via {@link ServiceLoader}; custom backends can be registered
  * through {@link #registerBackend(ProfilerBackend)}.
  *

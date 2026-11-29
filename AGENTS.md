@@ -4,14 +4,14 @@ Guidelines for coding agents working in **jgdt** (Java Graphics Debugging Toolki
 
 ## Toolchains & Repository Layout
 
-- **JDK 25 required to build**: `JgdtJavaLibraryPlugin` binds `compileJava25` to Java 25 via `JavaToolchainService` while compiling `main`/`test` with `--release 8`. Java 8–24 runtimes use JNI; Java 25+ uses `META-INF/versions/25` Panama FFM (`SymbolLookup.libraryLookup`).
+- **JDK 25 required to build**: `JgdtJavaLibraryPlugin` binds `compileJava25` (and `compileJava11` when `src/main/java11` exists) to Java 25 via `JavaToolchainService` while compiling `main`/`test` with `--release 8`. Java 8–24 runtimes use JNI (or Java 11 MRJAR tiers); Java 25+ uses `META-INF/versions/25` Panama FFM (`SymbolLookup.libraryLookup`).
 - **Zig `0.17.1`**: `ZigToolchainService` auto-downloads, SHA-256 verifies, and caches Zig under `$GRADLE_USER_HOME/caches/jgdt-zig` (override via `-Pjgdt.zigExecutable=<path>` or `JGDT_ZIG_EXECUTABLE`).
 - **Key directories**:
   - `build-logic/conventions/` — Gradle plugins (`JgdtJavaLibraryPlugin`, `JgdtZigJniPlugin`, `JgdtSpotlessPlugin`, `JgdtPublishPlugin`) and the declarative binding codegen (`bindings/`).
   - `native/` — Shared `build.zig`, `build.zig.zon`, and plain-C/JNI headers (`native/common/jgdt_export.h`, `native/common/jgdt_jni.h`).
   - `shared-native-loader/` — `NativeLoader.java.template` (content-hashed extraction + `.sha256` sidecar check + owner-only permissions).
-  - `modules/<mod>/` — `renderdoc`, `tracy`, `nvtx`, `itt`, `pix` (native-backed MR-JARs), and `profiler` (pure-Java `ServiceLoader` aggregator).
-  - `samples/` — `lwjgl2-opengl` (Java 8 + OpenGL 3.2 Core Profile) and `lwjgl3-vulkan` (Vulkan + Tracy + NVTX).
+  - `modules/<mod>/` — `renderdoc`, `tracy`, `nvtx`, `itt`, `pix`, `signpost`, `aftermath` (native-backed MR-JARs), `jfr` (pure-Java 8/11 MR-JAR), and `profiler` (pure-Java `ServiceLoader` aggregator).
+  - `samples/` — `lwjgl2-opengl` (Java 8 + OpenGL 3.2 Core Profile) and `lwjgl3-vulkan` (Vulkan + RenderDoc + Tracy + NVTX + JFR + Aftermath).
 
 ## Essential Commands
 
@@ -34,7 +34,7 @@ Run with `./gradlew` (or `.\gradlew.bat` on Windows):
 # Verify the Java 8 JNI runtime path (requires a JDK 8 installation)
 ./gradlew test -Pjgdt.testJavaVersion=8
 
-# Run headless Vulkan + Tracy + NVTX integration sample
+# Run headless Vulkan + RenderDoc + Tracy + NVTX + JFR + Aftermath integration sample
 ./gradlew :samples:lwjgl3-vulkan:run --args="--headless-verify"
 
 # Format Java sources (Spotless + openjavaformat; depends on codegen tasks)
@@ -84,7 +84,7 @@ Enforced at generation time by `BindingFnDsl.toModel()` in `Bindings.kt`:
 
 ## Code Style & Guardrails
 
-- **Java 8 compatibility**: `src/main/java` and `src/test/java` compile with `--release 8` (4-space indent per `.editorconfig`). Never use Java 9+ APIs in shared/test sources; JDK 25-only handwritten sources (if any) belong in `src/main/java25`.
-- **Zero runtime dependencies**: Published modules must stay dependency-free at runtime (`:modules:profiler` is `compileOnly` in `tracy`, `nvtx`, `itt`, `pix`; `ProfilerBackend` implementations are discovered via `META-INF/services/net.morphismmc.jgdt.profiler.ProfilerBackend`).
+- **Java 8 compatibility**: `src/main/java` and `src/test/java` compile with `--release 8` (4-space indent per `.editorconfig`). Never use Java 9+ APIs in shared/test sources; Java 11+ pure-Java MRJAR overrides (e.g. `jfr`) belong in `src/main/java11`, and JDK 25-only handwritten sources (if any) belong in `src/main/java25`.
+- **Zero runtime dependencies**: Published modules must stay dependency-free at runtime (`:modules:profiler` is `compileOnly` in `tracy`, `nvtx`, `itt`, `pix`, `signpost`, `jfr`; `ProfilerBackend` implementations are discovered via `META-INF/services/net.morphismmc.jgdt.profiler.ProfilerBackend`).
 - **Publishing safety**: `JgdtZigJniPlugin` and `JgdtPublishPlugin` reject remote `publish` unless `-Pjgdt.allTargets=true` (or `-Pjgdt.allowPartialPublish=true`) and a PGP signing key are provided.
 - **Test harness note**: `JgdtJavaLibraryPlugin` wires `test` to run against the built Multi-Release `jar` (not raw class directories) and passes `--enable-native-access=ALL-UNNAMED` when testing on JDK 24+.
