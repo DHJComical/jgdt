@@ -1,43 +1,56 @@
 <div align="center">
 
-# Java Graphics Debugging Toolkit
+# Java Graphics Debugging Toolkit (`jgdt`)
 
-**Zero-dependency Java 8+ bindings for graphics debugging and performance profiling tools**
-compatible with **LWJGL 2** · **LWJGL 3** · **JOGL** · custom rendering pipelines
+**Zero-dependency Java 8+ bindings for graphics debugging and performance profiling tools**  
+with transparent **Java 25+ Panama FFM** Multi-Release acceleration
 
 [![CI](https://github.com/morphismx/jgdt/actions/workflows/ci.yml/badge.svg)](https://github.com/morphismx/jgdt/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Java](https://img.shields.io/badge/Java-8%2B-ED8B00?logo=openjdk&logoColor=white)](https://adoptium.net/)
-![Platforms](https://img.shields.io/badge/Platforms-Windows%2C_Linux%2C_macOS-lightgrey)
+[![Java](https://img.shields.io/badge/Java-8%2B%20%7C%20FFM%2025%2B-ED8B00?logo=openjdk&logoColor=white)](https://adoptium.net/)
+[![Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?logo=zig&logoColor=white)](https://ziglang.org/)
+![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS%20(x86__64%2C%20aarch64)-lightgrey)
 
+**Compatible with** · **LWJGL 2** · **LWJGL 3** · **JOGL** · **Vulkan / OpenGL / Direct3D** · **Custom Rendering Engines**
+
+[Highlights](#highlights) ·
 [Modules](#modules) ·
-[Gradle](#gradle-dependencies) ·
-[Building](#building-from-source) ·
-[Samples](#samples) ·
-[License](#license)
+[Installation](#installation) ·
+[Quick Start](#quick-start) ·
+[Architecture](#architecture) ·
+[Configuration](#configuration) ·
+[Building & Samples](#building-from-source)
 
 </div>
 
+---
+
+## Highlights
+
+- **Zero Runtime Dependencies**: Every artifact compiles with `--release 8`, ships an `Automatic-Module-Name` for JPMS, and introduces zero transitive runtime dependencies.
+- **Dual-Runtime Multi-Release JARs (JNI + Java 25 Panama FFM)**: Java 8–24 runtimes invoke stack-buffered C11 JNI bindings, while JDK 25+ loads `META-INF/versions/25` classes using `SymbolLookup.libraryLookup` and `Linker.Option.critical(...)` downcalls — **zero JNI overhead on Java 25+**. Inspect the active path at runtime via `<Module>.isFfmActive()`.
+- **Single-Source-of-Truth Codegen**: A typed Kotlin DSL in `build-logic` generates the plain-C ABI header, C11 JNI forwarding shell, Java 8 JNI class, and Java 25 FFM class from one specification.
+- **Lock-Safe Content-Hashed Extraction**: Bundled natives extract to `${java.io.tmpdir}/jgdt-<user>/<lib>-<sha256>/` with `.sha256` sidecar verification, atomic moves, and owner-only permissions — preventing Windows multi-process DLL locking and shared-`/tmp` collisions.
+- **Graceful No-Op Degradation**: Missing tools or unsupported platforms never throw `UnsatisfiedLinkError`; entry points return safe no-op instances (`isAvailable() == false`).
+
+---
+
 ## Modules
 
-| Module | Artifact | Version | Upstream | Target Platforms | Packaging |
+| Module | Artifact (`net.morphismmc.jgdt`) | Version | Upstream SDK | Target Platforms (`x86_64`, `aarch64`) | Packaging |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [renderdoc](modules/renderdoc/README.md) | `net.morphismmc.jgdt:jgdt-renderdoc` | `0.1.0` | `renderdoc_app.h` (API 1.0–1.7) | Windows / Linux (`x86_64`, `aarch64`) | Embedded MR-JAR (`< 100 KB`) |
-| [tracy](modules/tracy/README.md) | `net.morphismmc.jgdt:jgdt-tracy` | `0.15.0-0.1.0` | Tracy `v0.15.0` | Windows / Linux / macOS (`x86_64`, `aarch64`) | MR-JAR + `natives-<os>-<arch>` Classifiers |
-| [nvtx](modules/nvtx/README.md) | `net.morphismmc.jgdt:jgdt-nvtx` | `0.1.0` | NVIDIA NVTX3 `v3.7.0` | Windows / Linux (`x86_64`, `aarch64`) | Embedded MR-JAR (`< 100 KB`) |
-| [itt](modules/itt/README.md) | `net.morphismmc.jgdt:jgdt-itt` | `0.1.0` | Intel ITTAPI `v3.28.4` | Windows / Linux / macOS (`x86_64`, `aarch64`) | Embedded MR-JAR |
-| [pix](modules/pix/README.md) | `net.morphismmc.jgdt:jgdt-pix` | `0.1.0` | WinPixEventRuntime `1.0.240308001` | Windows (`x86_64`, `aarch64`) | Embedded MR-JAR (`< 100 KB`) |
-| [profiler](modules/profiler/README.md) | `net.morphismmc.jgdt:jgdt-profiler` | `0.1.0` | Optional aggregator (ServiceLoader backends) + JVM telemetry | Pure Java 8+ (all) | Pure Java JAR (zero runtime deps) |
+| [renderdoc](modules/renderdoc/README.md) | `jgdt-renderdoc` | `0.1.0` | `renderdoc_app.h` (`1.0`–`1.7`) | Windows, Linux | Embedded MR-JAR |
+| [tracy](modules/tracy/README.md) | `jgdt-tracy` | `0.15.0-0.1.0` | Tracy `v0.15.0` | Windows, Linux, macOS | MR-JAR + `natives-<os>-<arch>` |
+| [nvtx](modules/nvtx/README.md) | `jgdt-nvtx` | `0.1.0` | NVIDIA NVTX3 `v3.7.0` | Windows, Linux | Embedded MR-JAR |
+| [itt](modules/itt/README.md) | `jgdt-itt` | `0.1.0` | Intel `ittapi` `v3.28.4` | Windows, Linux, macOS | Embedded MR-JAR |
+| [pix](modules/pix/README.md) | `jgdt-pix` | `0.1.0` | `WinPixEventRuntime` `1.0.240308001` | Windows | Embedded MR-JAR |
+| [profiler](modules/profiler/README.md) | `jgdt-profiler` | `0.1.0` | `ServiceLoader` facade + JVM telemetry | Pure Java 8+ (all) | Pure Java JAR |
 
-All modules share these guarantees:
+---
 
-- **Zero runtime transitive dependencies**, targeting Java 8+ (`--release 8`).
-- **Java 25+ Multi-Release Panama FFM**: every module ships a complete `META-INF/versions/25` variant of its natives class that loads the library via `SymbolLookup.libraryLookup` and calls every entry point through `Linker.Option.critical(false)` downcalls — no JNI is used at all on JDK 25+, while Java 8 compatibility is preserved.
-- **Content-hashed native extraction** to `${java.io.tmpdir}/jgdt/<lib>-<sha256>/`, avoiding Windows multi-process DLL locks.
-- **Graceful NoOp degradation** on unsupported OSes or when no profiler/debugger is attached (never throws `UnsatisfiedLinkError`).
-- **JNI override**: `-Djgdt.jni.path=<path>` overrides the bundled JNI binary for any module.
+## Installation
 
-## Gradle Dependencies
+Add only the backends you need in Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
@@ -45,40 +58,152 @@ dependencies {
     implementation("net.morphismmc.jgdt:jgdt-nvtx:0.1.0")
     implementation("net.morphismmc.jgdt:jgdt-itt:0.1.0")
     implementation("net.morphismmc.jgdt:jgdt-pix:0.1.0")
-    implementation("net.morphismmc.jgdt:jgdt-profiler:0.1.0") // optional unified facade
 
-    // Tracy uses classifier JARs for its heavier C++ client
+    // Optional unified facade (auto-discovers any jgdt backends on the runtime classpath)
+    implementation("net.morphismmc.jgdt:jgdt-profiler:0.1.0")
+
+    // Tracy ships native binaries in platform classifier JARs
     implementation("net.morphismmc.jgdt:jgdt-tracy:0.15.0-0.1.0")
     runtimeOnly("net.morphismmc.jgdt:jgdt-tracy:0.15.0-0.1.0:natives-windows-x86_64")
 }
 ```
 
+Available classifiers for `jgdt-tracy`: `natives-windows-x86_64`, `natives-windows-aarch64`, `natives-linux-x86_64`, `natives-linux-aarch64`, `natives-macos-x86_64`, `natives-macos-aarch64`.
+
+> [!TIP]
+> On **JDK 24+**, pass `--enable-native-access=ALL-UNNAMED` (or your module name) to avoid restricted native-access warnings from JNI and Panama FFM.
+
+---
+
+## Quick Start
+
+### 1. Frame Capture & Annotations with RenderDoc
+
+Call `RenderDoc.attach()` (passive) or `RenderDoc.load()` (active discovery) **before** creating your OpenGL, Vulkan, or Direct3D device:
+
+```java
+// For Vulkan: activate the implicit layer before vkCreateInstance
+RenderDoc.enableVulkanImplicitLayer();
+
+RenderDoc rdoc = RenderDoc.load();
+if (rdoc.isAvailable()) {
+    rdoc.setCaptureFilePathTemplate("captures/frame");
+    try (CaptureScope scope = rdoc.captureFrame()) {
+        scope.setTitle("Main Scene Pass");
+        renderFrame();
+    }
+    // RenderDoc 1.7.0+ object & command annotations
+    rdoc.setGLObjectAnnotation(0L, 0x0DE1 /* GL_TEXTURE_2D */, texId, "material.albedo", "stone");
+}
+```
+
+### 2. Unified Multi-Backend Profiling & JVM Telemetry
+
+`jgdt-profiler` fans out zones, marks, plots, and thread names across every active `jgdt` backend discovered via `ServiceLoader` (`tracy`, `nvtx`, `itt`, `pix`), and optionally streams JVM heap, direct-buffer, GC, and thread metrics:
+
+```java
+Profiler.setThreadName("RenderThread");
+
+ExecutorService workers = Executors.newFixedThreadPool(4);
+Executor tracedWorkers = TracingExecutor.wrap(workers, "WorkerTask", 0xFFFFAA33);
+
+try (JvmMetricsMonitor jvm = new JvmMetricsMonitor().start(250L)) {
+    try (ProfileScope frame = Profiler.zone("RenderFrame", 0xFF33AAFF)) {
+        tracedWorkers.execute(() -> updateSimulation());
+        Profiler.plot("DrawCalls", 128L);
+        renderFrame();
+    }
+    Profiler.frameMark();
+}
+```
+
+See each module's README for backend-specific features such as Tracy zero-allocation raw zones, GPU contexts, and frame thumbnails, NVTX/ITT domains, or PIX GPU/timing captures.
+
+---
+
+## Architecture
+
+Each native module splits its Java-facing wrapper from a plain-C/C++ core through a declarative Kotlin specification (`BindingSpecs`) that generates all four transport layers in lockstep:
+
+```mermaid
+flowchart LR
+    Spec["Kotlin BindingSpec (build-logic)"] --> Gen["GenerateBindingsTask"]
+    Gen --> J8["*Natives.java (Java 8 JNI)"]
+    Gen --> J25["*Natives.java (Java 25 Panama FFM)"]
+    Gen --> JniC["jgdt_mod_jni.c (C11 JNI shell)"]
+    Gen --> CAbi["jgdt_mod.h (Plain-C ABI)"]
+
+    J8 -->|"JDK 8-24"| JniC
+    JniC --> Core["Handwritten C/C++ Core (Zig 0.17.1)"]
+    J25 -->|"JDK 25+ FFM downcalls"| Core
+    CAbi -.->|"Included by"| JniC
+    CAbi -.->|"Implements"| Core
+```
+
+- **Plain-C core**: Handwritten native code in `modules/<mod>/native/src/` has zero dependency on `<jni.h>` and exports `JGDT_EXPORT` symbols matching `jgdt_<mod>.h`.
+- **Zero-copy / low-overhead marshalling**: `native/common/jgdt_jni.h` uses stack buffers for typical UTF-8/UTF-16/OS-path strings, while Java 25 FFM applies `Linker.Option.critical(false)` / `critical(true)` to non-blocking leaf functions.
+
+---
+
+## Configuration
+
+### Runtime System Properties & Environment Variables
+
+| Property | Env Fallback | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `-Djgdt.jni.path.<lib>` | — | — | Override extracted binary path for a specific library (e.g. `jgdt.jni.path.jgdt_tracy`) |
+| `-Djgdt.jni.path` | — | — | Global native library file or directory override across all modules |
+| `-Djgdt.cache.dir` | — | `${java.io.tmpdir}/jgdt-<user>` | Native extraction cache root (useful if `/tmp` is mounted `noexec`) |
+| `-Djgdt.renderdoc.path` | `JGDT_RENDERDOC_PATH`, `RENDERDOC_PATH` | OS discovery | Explicit path to `renderdoc.dll` / `librenderdoc.so` for `RenderDoc.load()` |
+| `-Djgdt.nvtx.path` | `NVTX_INJECTION64_PATH` | — | Explicit NVTX injection library path |
+| `-Djgdt.itt.path` | `INTEL_LIBITTNOTIFY64` | — | Explicit Intel ITT collector library path |
+| `-Djgdt.pix.path` | `JGDT_PIX_PATH`, `PIX_PATH` | OS discovery | Explicit path to `WinPixEventRuntime.dll` or parent directory |
+| `-Djgdt.profiler.backends` | — | `auto` | Comma-separated backend filter: `auto`, `none`, or e.g. `tracy,nvtx` |
+
+### Gradle Build Properties
+
+| Property | Default | Description |
+| :--- | :--- | :--- |
+| `-Pjgdt.allTargets=true` | `false` | Cross-compile every target platform configured for each module |
+| `-Pjgdt.targets=<csv>` | Host target | Compile a subset of targets (e.g. `windows-x86_64,linux-x86_64`) |
+| `-Pjgdt.zigExecutable=<path>` | Auto-managed | Use a local Zig executable instead of auto-downloading Zig `0.17.1` |
+| `-Pjgdt.testJavaVersion=<ver>` | Gradle JDK | Run tests on a specific JDK toolchain (e.g. `8` to verify the JNI path) |
+| `-Pjgdt.sampleJavaHome=<path>` | Current JVM | Java 8 runtime path for `:samples:lwjgl2-opengl:run` |
+
+---
+
 ## Building from Source
 
-The Gradle build automatically downloads, SHA-256 verifies, and caches Zig `0.17.1` for reproducible cross-compilation:
+> [!NOTE]
+> Building requires a **JDK 25** toolchain (for compiling `META-INF/versions/25` Panama FFM classes while targeting `--release 8` for main artifacts). Gradle automatically downloads, SHA-256 verifies, and caches **Zig `0.17.1`** for native cross-compilation.
 
 ```bash
-# Build host platform natives and run all tests
+# Build host platform natives and run all checks & tests
 ./gradlew build
 
-# Cross-compile every target across all modules
+# Cross-compile all targets across all modules
 ./gradlew build -Pjgdt.allTargets=true
 
-# Publish all modules to local Maven repository
+# Verify the Java 8 JNI path (without Panama FFM)
+./gradlew test -Pjgdt.testJavaVersion=8
+
+# Publish all multi-target artifacts to the local Maven repository
 ./gradlew publishToMavenLocal -Pjgdt.allTargets=true
 ```
 
-## Samples
+### Samples
 
-- **`samples/lwjgl2-opengl`**: Java 8 + LWJGL 2.9.3 with **explicit OpenGL 3.2 Core Profile** (`new ContextAttribs(3, 2).withForwardCompatible(true).withProfileCore(true)`). RenderDoc requires OpenGL 3.2+ Core Profile on LWJGL 2, and LWJGL 2 natives require a Java 8 runtime:
+- **`samples/lwjgl2-opengl`**: Java 8 + LWJGL `2.9.3` with explicit **OpenGL 3.2 Core Profile** (`new ContextAttribs(3, 2).withForwardCompatible(true).withProfileCore(true)`), required by RenderDoc on LWJGL 2:
   ```bash
   ./gradlew :samples:lwjgl2-opengl:run -Pjgdt.sampleJavaHome=/path/to/jdk8
   ```
-- **`samples/lwjgl3-vulkan`**: LWJGL 3.3.6 demonstrating `RenderDoc.enableVulkanImplicitLayer()` before `vkCreateInstance`, multithreaded `Tracy` zones/plots/memory tracking, and `Nvtx` colored ranges:
+- **`samples/lwjgl3-vulkan`**: LWJGL `3.3.6` demonstrating `RenderDoc.enableVulkanImplicitLayer()` before `vkCreateInstance`, `RenderDoc.devicePointerFromVkInstance(...)`, multithreaded `Tracy` zones/plots/memory pools, and `Nvtx` colored ranges:
   ```bash
   ./gradlew :samples:lwjgl3-vulkan:run --args="--headless-verify"
   ```
 
+---
+
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for upstream third-party headers and licenses.
+Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for upstream third-party SDK headers and licenses.
