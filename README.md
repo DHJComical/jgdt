@@ -19,7 +19,8 @@ with transparent **Java 25+ Panama FFM** Multi-Release acceleration
 [Quick Start](#quick-start) ·
 [Architecture](#architecture) ·
 [Configuration](#configuration) ·
-[Building & Samples](#building-from-source)
+[Building & Samples](#building-from-source) ·
+[Contributing](#contributing--community)
 
 </div>
 
@@ -193,6 +194,8 @@ flowchart LR
 
 ### Samples
 
+See the [Samples Guide](samples/README.md) for full CLI flags, keyboard controls, and profiler attachment details:
+
 - **`samples/lwjgl2-opengl`**: Java 8 + LWJGL `2.9.3` with explicit **OpenGL 3.2 Core Profile** (`new ContextAttribs(3, 2).withForwardCompatible(true).withProfileCore(true)`), required by RenderDoc on LWJGL 2:
   ```bash
   ./gradlew :samples:lwjgl2-opengl:run -Pjgdt.sampleJavaHome=/path/to/jdk8
@@ -203,6 +206,13 @@ flowchart LR
   ```
 
 ---
+
+## Contributing & Community
+
+- [Contributing Guide](CONTRIBUTING.md) — toolchain setup, `BindingSpecs` workflow, Spotless formatting, and release tagging
+- [Agent Guidelines](AGENTS.md) — repository invariants and conventions for AI coding agents
+- [Security Policy](SECURITY.md) — supported versions, `NativeLoader` trust boundaries, and private vulnerability reporting
+- [Changelog](CHANGELOG.md) — per-module release history
 
 ## License
 

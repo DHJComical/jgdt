@@ -4,13 +4,14 @@ Copyright 2026 morphismx / jgdt contributors
 This product includes software licensed under the Apache License, Version 2.0.
 
 Upstream third-party headers and components:
-- RenderDoc In-Application API header (modules/renderdoc/native/include/renderdoc_app.h)
+- RenderDoc In-Application API header (renderdoc/api/app/renderdoc_app.h, RenderDoc v1.43, fetched via native/build.zig.zon; license bundled at META-INF/licenses/renderdoc/LICENSE.md)
   Copyright (c) 2015-2026 Baldur Karlsson — MIT License
-- NVIDIA NVTX3 headers (modules/nvtx/native/include/nvtx3/, v3.7.0, commit aeda87dd3a913acce29407b6555ddebff98a9e53)
+- NVIDIA NVTX3 headers (c/include/nvtx3/, NVTX v3.7.0, fetched via native/build.zig.zon; license bundled at META-INF/licenses/nvtx/LICENSE.txt)
   Copyright (c) NVIDIA Corporation — Apache License 2.0
-- Tracy Profiler client sources (modules/tracy/native/third_party/tracy/, v0.15.0, commit f2a4f2529e7e71844c9e434b877770a21ecf7587)
+- Tracy Profiler client sources (public/, Tracy v0.15.0, fetched via native/build.zig.zon; license bundled at META-INF/licenses/tracy/LICENSE)
   Copyright (c) 2017-2026 Bartosz Taudul — BSD-3-Clause License
-- Intel ITTAPI (modules/itt/native/third_party/ittapi/, v3.28.4, commit bd72cfb15e34a5fc4c0a8d10f5bb5305d60e1eec)
-  Copyright (c) Intel Corporation — BSD-3-Clause License
-- Microsoft WinPixEventRuntime header reference (modules/pix/native/include/PIXEventsCommon.h, NuGet 1.0.240308001)
+  - Includes bundled libbacktrace (public/libbacktrace/, license bundled at META-INF/licenses/libbacktrace/LICENSE) — BSD-3-Clause License
+- Intel ITTAPI (include/, src/ittnotify/ittnotify_static.c, ittapi v3.28.4, fetched via native/build.zig.zon; licenses bundled at META-INF/licenses/ittapi/BSD-3-Clause.txt and META-INF/licenses/ittapi/GPL-2.0-only.txt)
+  Copyright (c) Intel Corporation — BSD-3-Clause License / GPL-2.0-only (used under BSD-3-Clause)
+- Microsoft WinPixEventRuntime header reference (modules/pix/native/include/PIXEventsCommon.h, NuGet 1.0.240308001; license bundled at META-INF/licenses/pix/PIX-LICENSE.txt)
   Copyright (c) Microsoft Corporation — MIT License

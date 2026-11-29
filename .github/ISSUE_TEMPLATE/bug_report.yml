@@ -1,0 +1,74 @@
+name: Bug Report
+description: Report a bug in any jgdt module, native loader, or build pipeline
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue in **jgdt**! Please provide environment details below so we can reproduce it across JNI and Panama FFM runtimes.
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected Module
+      options:
+        - jgdt-renderdoc
+        - jgdt-tracy
+        - jgdt-nvtx
+        - jgdt-itt
+        - jgdt-pix
+        - jgdt-profiler
+        - NativeLoader / build-logic / Zig toolchain
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Module Version
+      placeholder: "e.g. 0.1.0 or 0.15.0-0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os_arch
+    attributes:
+      label: OS & Architecture
+      options:
+        - Windows x86_64
+        - Windows aarch64
+        - Linux x86_64
+        - Linux aarch64
+        - macOS x86_64
+        - macOS aarch64
+    validations:
+      required: true
+  - type: input
+    id: java_version
+    attributes:
+      label: Java Runtime Version & Binding Mode
+      description: Include JDK vendor/version and whether `isFfmActive()` is true or false.
+      placeholder: "e.g. Eclipse Temurin JDK 25 (FFM active) or JDK 8 (JNI)"
+    validations:
+      required: true
+  - type: input
+    id: graphics_stack
+    attributes:
+      label: Graphics API / Profiler Tool Version
+      placeholder: "e.g. LWJGL 3.3.6 Vulkan 1.3 + RenderDoc 1.43, or Tracy GUI 0.15.0"
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Describe the expected behavior and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps / Minimal Snippet
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs / Stack Trace
+      render: text
