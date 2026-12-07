@@ -21,6 +21,10 @@ internal fun tracyBindingsSpec(): BindingsModel = bindingsSpec("TracyNatives") {
         returns = ScalarReturn.BOOL
         callMode = CallMode.CRITICAL
     }
+    fn("nativeConnectionId", "jgdt_tracy_connection_id") {
+        returns = ScalarReturn.U64
+        callMode = CallMode.CRITICAL
+    }
     fn("nativeGetTime", "jgdt_tracy_get_time") {
         returns = ScalarReturn.I64
         callMode = CallMode.CRITICAL

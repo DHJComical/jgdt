@@ -43,6 +43,15 @@ public final class Tracy {
         return TracyNatives.ensureLoaded() && TracyNatives.nativeIsConnected();
     }
 
+    /**
+     * Returns the active capture identity, or zero while disconnected or unavailable.
+     * Each on-demand connection has a different identity. Asynchronous producers must
+     * discard results when this identity differs from the one recorded at submission.
+     */
+    public static long connectionId() {
+        return TracyNatives.ensureLoaded() ? TracyNatives.nativeConnectionId() : 0L;
+    }
+
     public static long getTime() {
         return TracyNatives.ensureLoaded() ? TracyNatives.nativeGetTime() : 0L;
     }
